@@ -1,0 +1,136 @@
+#!/bin/sh
+# Asset identity.
+#
+# Emits asset.id: a unique, stable, textual identifier of the form
+#   <scheme>:<namespace>:<value>
+# chosen by the first rule that applies:
+#
+#   1. $SECMON_ASSET_ID set by the operator              (used verbatim)
+#   2. container with a discoverable container id        container:<runtime>:<id>
+#   3. kubernetes pod without a container id             k8s:<namespace>/<pod>
+#   4. container, nothing else                           container:<runtime>:uuid:<persisted>
+#   5. host or VM with /etc/machine-id                   linux:machine-id:<id>
+#   6. host or VM with a readable DMI product uuid       linux:dmi:<uuid>
+#   7. fallback                                          linux:uuid:<persisted>
+#
+# Every hint found is also emitted as id.* so the server can correlate assets
+# (e.g. a reinstall keeps id.dmi_uuid but changes id.machine_id; a cloned
+# image with a duplicated machine-id shows two different id.dmi_uuid values).
+set -u
+state=${SECMON_STATE_DIR:-/var/lib/secmon}
+
+emit() { [ -n "$2" ] && printf '%s=%s\n' "$1" "$2"; return 0; }
+first_hex64() { grep -Eo '[0-9a-f]{64}' | head -n 1; }
+persisted_uuid() {
+	f=$state/asset-uuid
+	if [ ! -s "$f" ]; then
+		cat /proc/sys/kernel/random/uuid > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f"
+	fi
+	cat "$f" 2>/dev/null
+}
+
+# --- hints
+machine_id=$(cat /etc/machine-id 2>/dev/null || cat /var/lib/dbus/machine-id 2>/dev/null)
+dmi_uuid=$(cat /sys/class/dmi/id/product_uuid 2>/dev/null | tr 'A-F' 'a-f')
+dmi_vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)
+dmi_product=$(cat /sys/class/dmi/id/product_name 2>/dev/null)
+
+# --- container detection
+ctr_runtime=""
+if [ -n "${container:-}" ]; then
+	ctr_runtime=$container            # systemd convention: docker, podman, lxc, ...
+elif [ -f /run/.containerenv ]; then
+	ctr_runtime=podman
+elif [ -f /.dockerenv ]; then
+	ctr_runtime=docker
+elif grep -qE 'kubepods|docker|containerd|libpod|lxc' /proc/1/cgroup 2>/dev/null; then
+	ctr_runtime=oci
+fi
+if [ -n "${KUBERNETES_SERVICE_HOST:-}" ]; then
+	ctr_runtime=${ctr_runtime:-oci}
+	k8s_ns=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace 2>/dev/null)
+	k8s_pod=${POD_NAME:-$(uname -n)}
+fi
+
+ctr_id=""
+if [ -n "$ctr_runtime" ]; then
+	# cgroup v1 paths carry the id; under cgroup v2 ("0::/") the id usually
+	# shows up in mountinfo via the bind-mounted hostname/resolv.conf files.
+	ctr_id=$(first_hex64 < /proc/self/cgroup 2>/dev/null)
+	[ -z "$ctr_id" ] && ctr_id=$(grep -E '/(docker/containers|containers/storage/overlay-containers|containerd)/' /proc/self/mountinfo 2>/dev/null | first_hex64)
+	[ -z "$ctr_id" ] && [ -f /run/.containerenv ] && ctr_id=$(sed -n 's/^id="\(.*\)"$/\1/p' /run/.containerenv)
+fi
+
+# --- virtualisation (only meaningful when not a container)
+virt=""
+if [ -z "$ctr_runtime" ]; then
+	if command -v systemd-detect-virt >/dev/null 2>&1; then
+		virt=$(systemd-detect-virt --vm 2>/dev/null)
+		[ "$virt" = none ] && virt=""
+	fi
+	if [ -z "$virt" ]; then
+		case "$dmi_vendor $dmi_product" in
+			*QEMU*|*KVM*) virt=kvm ;;
+			*VMware*) virt=vmware ;;
+			*VirtualBox*|*innotek*) virt=oracle ;;
+			*Xen*) virt=xen ;;
+			*Microsoft*) virt=microsoft ;;
+			*Amazon*) virt=amazon ;;
+			*Google*) virt=google ;;
+			*bhyve*|*BHYVE*) virt=bhyve ;;
+		esac
+	fi
+	if [ -z "$virt" ] && grep -qw hypervisor /proc/cpuinfo 2>/dev/null; then
+		virt=unknown
+	fi
+fi
+
+# --- kind and lifecycle
+if [ -n "$ctr_runtime" ]; then
+	kind=container
+	lifecycle=${SECMON_LIFECYCLE:-ephemeral}
+elif [ -n "$virt" ]; then
+	kind=vm
+	lifecycle=${SECMON_LIFECYCLE:-long}
+else
+	kind=host
+	lifecycle=${SECMON_LIFECYCLE:-long}
+fi
+
+# --- asset.id
+if [ -n "${SECMON_ASSET_ID:-}" ]; then
+	id=$SECMON_ASSET_ID; source=operator
+elif [ -n "$ctr_id" ]; then
+	id=container:$ctr_runtime:$ctr_id; source=container-id
+elif [ -n "${k8s_pod:-}" ]; then
+	id=k8s:${k8s_ns:-default}/$k8s_pod; source=k8s-pod
+elif [ -n "$ctr_runtime" ]; then
+	id=container:$ctr_runtime:uuid:$(persisted_uuid); source=persisted-uuid
+elif [ -n "$machine_id" ]; then
+	id=linux:machine-id:$machine_id; source=machine-id
+elif [ -n "$dmi_uuid" ]; then
+	id=linux:dmi:$dmi_uuid; source=dmi-uuid
+else
+	id=linux:uuid:$(persisted_uuid); source=persisted-uuid
+fi
+case "$id" in *:uuid:) echo "cannot persist fallback uuid in $state" >&2; exit 1 ;; esac
+
+emit asset.id "$id"
+emit asset.id_source "$source"
+emit asset.kind "$kind"
+emit asset.lifecycle "$lifecycle"
+emit asset.group "${SECMON_ASSET_GROUP:-}"
+emit asset.parent "${SECMON_PARENT_ID:-}"
+emit asset.hostname "$(uname -n)"
+
+emit id.machine_id "$machine_id"
+emit id.dmi_uuid "$dmi_uuid"
+emit id.dmi_vendor "$dmi_vendor"
+emit id.dmi_product "$dmi_product"
+emit id.container_id "$ctr_id"
+emit id.k8s_namespace "${k8s_ns:-}"
+emit id.k8s_pod "${k8s_pod:-}"
+
+emit virt.type "$virt"
+emit container.runtime "$ctr_runtime"
+emit container.image "${SECMON_IMAGE:-}"

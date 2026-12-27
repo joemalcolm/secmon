@@ -1,0 +1,19 @@
+#!/bin/sh
+# Boot identity and time. boot.id changes on every kernel boot and is the
+# reboot signal; boot.time (unix seconds) is kept alongside for reporting.
+# Inside a container both belong to the host kernel, so container.started
+# records when this container's pid 1 started.
+set -u
+
+boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+btime=$(awk '$1 == "btime" { print $2 }' /proc/stat 2>/dev/null)
+
+[ -n "$boot_id" ] && echo "boot.id=$boot_id"
+[ -n "$btime" ] && echo "boot.time=$btime"
+
+if [ -n "${btime:-}" ] && [ -r /proc/1/stat ]; then
+	# starttime is field 22; strip "pid (comm) " first since comm may contain spaces.
+	ticks=$(sed 's/^.*) //' /proc/1/stat | awk '{ print $20 }')
+	hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
+	[ -n "$ticks" ] && echo "proc1.started=$((btime + ticks / hz))"
+fi

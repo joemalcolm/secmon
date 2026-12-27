@@ -1,0 +1,35 @@
+#!/bin/sh
+# Installed package inventory, as a blob of tab-separated lines:
+#   name  version  arch  source-name  source-version
+# Source package fields matter for CVE matching: Debian/Ubuntu advisories are
+# keyed by source package. Empty fields are left empty.
+set -u
+
+if command -v dpkg-query >/dev/null 2>&1; then
+	echo "pkg.manager=dpkg"
+	echo "pkg.inventory<<__SECMON_EOF__"
+	dpkg-query -W -f '${db:Status-Abbrev}\t${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' 2>/dev/null |
+		awk -F '\t' '$1 ~ /^ii/ { print $2 "\t" $3 "\t" $4 "\t" $5 "\t" $6 }' | LC_ALL=C sort
+	echo "__SECMON_EOF__"
+elif command -v rpm >/dev/null 2>&1; then
+	echo "pkg.manager=rpm"
+	echo "pkg.inventory<<__SECMON_EOF__"
+	rpm -qa --qf '%{NAME}\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\t\n' 2>/dev/null | LC_ALL=C sort
+	echo "__SECMON_EOF__"
+elif command -v apk >/dev/null 2>&1; then
+	echo "pkg.manager=apk"
+	echo "pkg.inventory<<__SECMON_EOF__"
+	# "name-1.2.3-r0 x86_64 {origin} (license) [installed]"
+	apk list -I 2>/dev/null |
+		sed -n 's/^\(.*\)-\([^-]*-r[0-9]*\) \([^ ]*\) {\([^}]*\)}.*/\1\t\2\t\3\t\4\t\2/p' | LC_ALL=C sort
+	echo "__SECMON_EOF__"
+else
+	echo "pkg.manager=none"
+fi
+
+# Debian/Ubuntu flag set by package hooks when a reboot is needed.
+if [ -e /var/run/reboot-required ]; then
+	echo "pkg.reboot_required=yes"
+elif command -v dpkg-query >/dev/null 2>&1; then
+	echo "pkg.reboot_required=no"
+fi

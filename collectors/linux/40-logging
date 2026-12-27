@@ -1,0 +1,31 @@
+#!/bin/sh
+# Logging posture: which log daemons/forwarders run, and an end-to-end canary.
+#
+# The canary is a syslog message "secmon-canary nonce=<hex>". The server
+# expects to see that nonce arrive through the logging pipeline (e.g. via its
+# syslog listener, or a log store it queries). If it doesn't, logging is
+# broken somewhere between this asset and the destination. "submitted" only
+# means logger(1) exited 0, which it does even with no syslog socket.
+set -u
+
+running() {
+	for c in /proc/[0-9]*/comm; do
+		cat "$c" 2>/dev/null
+	done | sort -u
+}
+procs=$(running)
+has() { printf '%s\n' "$procs" | grep -qxE "$1"; }
+first() { for p in "$@"; do has "$p" && { echo "$p"; return; }; done; echo none; }
+
+echo "log.syslog=$(first rsyslogd syslog-ng syslogd systemd-journal)"
+echo "log.auditd=$(has auditd && echo running || echo stopped)"
+echo "log.forwarder=$(first fluent-bit vector filebeat promtail alloy otelcol otelcol-contrib splunkd nxlog)"
+[ -S /dev/log ] && echo "log.dev_log=present" || echo "log.dev_log=absent"
+
+nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+echo "log.canary.nonce=$nonce"
+if command -v logger >/dev/null 2>&1 && logger -t secmon-canary "nonce=$nonce" 2>/dev/null; then
+	echo "log.canary.submitted=yes"
+else
+	echo "log.canary.submitted=no"
+fi

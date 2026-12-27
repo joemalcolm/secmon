@@ -1,0 +1,21 @@
+#!/bin/sh
+# Operating system and kernel versions.
+set -u
+
+if [ -r /etc/os-release ]; then
+	# Values may be quoted; strip one level of single or double quotes.
+	while IFS='=' read -r k v; do
+		v=${v#\"}; v=${v%\"}; v=${v#\'}; v=${v%\'}
+		case "$k" in
+			ID) echo "os.id=$v" ;;
+			VERSION_ID) echo "os.version_id=$v" ;;
+			VERSION_CODENAME) echo "os.codename=$v" ;;
+			PRETTY_NAME) echo "os.pretty_name=$v" ;;
+		esac
+	done < /etc/os-release
+fi
+
+echo "kernel.name=$(uname -s)"
+echo "kernel.release=$(uname -r)"
+echo "kernel.version=$(uname -v)"
+echo "arch=$(uname -m)"

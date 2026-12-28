@@ -1707,7 +1707,7 @@ this spec, roughly in the order they should be fixed:
 
 | # | Area | v1 (implemented) | v2 (this spec) |
 |---|---|---|---|
-| 1 | Collector output | `key=value` unescaped; blobs end at a fixed marker line (`__SECMON_EOF__`). **Blob bodies and values containing newlines can inject keys; demonstrated.** | JSON Lines + emit helper; fail closed (§5) |
+| 1 | Collector output | JSON Lines + `$SECMON_EMIT` + fail-closed parser implemented (`M0`/`T0`); Linux collector rewrite pending (`M1`) | JSON Lines + emit helper; fail closed (§5) |
 | 2 | Collector failure | keys look removed, causing false events | carried forward (§5.3, §6.5) |
 | 3 | Identity | `machine-id` before DMI; no pinning; Linux only | §4.2, §4.5 |
 | 4 | Key names | secmon-only names (`asset.hostname`, `arch`, `os.version_id`, `log.dev_log`, …) | OTel names where meanings match; `log.dev_log` dropped (§8) |

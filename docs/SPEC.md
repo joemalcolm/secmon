@@ -772,7 +772,12 @@ listeners:
 |---|---|---|
 | **Reporter ingress** (write-only) | `POST /v2/snapshot`, `POST /v2/enrol`, `POST /v2/rotate` | Reporter mTLS (Modes 1–2) or enrolment token |
 | **Read & LLM** (read-only) | `GET /v2/summary`, `/v2/conditions`, `/v2/assets`, `/v2/events`, `/v2/vulns`, `/v2/diff`, `/v2/openapi.json`, MCP (`/v2/mcp` or stdio), HTML UI, list/SBOM exports (§14) | Read-only operator or LLM-agent credentials (dedicated API tokens, optionally group-scoped; OIDC/reverse-proxy auth; or localhost-only binding) |
-| **Admin** (mutating) | Token minting, pin revocation, reclassification, policy reload | Explicit admin credentials + CSRF protection (NEVER exposed to reporters or LLM/MCP tokens) |
+| **Admin** (mutating) | Token minting, pin revocation, reclassification, VEX triage, policy reload | Local CLI over a `0600` Unix domain socket (`secmon-server admin …`); no network listener by default (NEVER exposed to reporters or LLM/MCP tokens) |
+
+By default the server binds two network listeners: `-ingress-listen :8443`
+(direct mTLS, write-only reporter plane) and `-read-listen 127.0.0.1:8080`
+(read-only API, HTML UI, and `/v2/mcp`, fronted by a reverse proxy/OIDC or
+private tunnel when remote access is needed).
 
 A reporter's pinned client key or Mode 2 workload certificate MUST NEVER
 grant access to read endpoints (`/v2/assets`, `/v2/events`, UI, MCP,
@@ -1618,9 +1623,13 @@ signals, or degrade availability or alerting for the rest of the fleet.
   MUST reject snapshots whose `collected_at` differs from its own clock by
   more than `max_clock_skew` (default 5 min).
 - **Reserved keys:** `srv.*` and `ext.*` can't be set by reporters.
-- **Least privilege:** the agent SHOULD run unprivileged. Values that need
-  root (DMI UUID on Linux) are pinned at install time (§4.5) rather than
-  read with elevated rights on every run.
+- **Least privilege & collector isolation:** the agent SHOULD run
+  unprivileged. Values that need root (DMI UUID on Linux) are pinned at
+  install time (§4.5) rather than read with elevated rights on every run.
+  On Linux (kernel ≥ 5.13), the agent isolates collector child processes
+  from its private key and `seq` directory using **Landlock** (rootless),
+  with a separate unprivileged `secmon-collector` UID as fallback on older
+  kernels, FreeBSD, and illumos.
 - **No secrets** in collector output or status files (§5.1, §8.3). The
   server's stored state is reconnaissance data about the fleet and must be
   protected as such.
@@ -1684,6 +1693,12 @@ signals, or degrade availability or alerting for the rest of the fleet.
 | D26 | 2026-12-27 | Base OS support lifecycle tracking: server syncs an OS lifecycle feed (`sync.endoflife.*`), resolves `srv.os.eol_date` and `srv.os.support_status` using `(os.id, os.version, asset.support_tier)` with optional `/etc/os-release` `SUPPORT_END` fallback, and raises `os_eol_soon` / `os_eol` / `os_supported` condition events (§4.6, §8.1, §9.6, §12.2). |
 | D27 | 2026-12-27 | Vulnerability findings are stored in normalized `findings` and `vuln_aliases` tables alongside `srv.vuln.*` summary keys so per-asset CVE sets and fleet-wide CVE queries are fast and exact; optional OpenVEX-aligned server triage keeps raw matches auditable (§11, §13, §14.1). |
 | D28 | 2026-12-27 | Read API (OpenAPI 3.1), CycloneDX/SPDX SBOM exports, and read-only MCP interface specified in §14 with strict structured separation and read-only capability boundaries for prompt-injection defence (§7.5, §14). |
+| D29 | 2026-12-28 | Service collectors: `vulntools.net` uses a dedicated read-only API token (`0600`); `vivantrural.com` will adopt §5.2 JSONL when it gains dynamic state (static site initially, monitored via version/deploy/TLS/HTTP/DNS) (§8.3). |
+| D30 | 2026-12-28 | OS lifecycle feed defaults to `endoflife.date` JSON API (with local TOML overrides) and `os_eol_warn_days = 90` (§9.6). |
+| D31 | 2026-12-28 | Agent isolates collector processes from its private key and `seq` directory via Linux Landlock (kernel ≥ 5.13) with optional separate `secmon-collector` UID fallback (§5.1, §7.1, §15). |
+| D32 | 2026-12-28 | Server plane layout: `-ingress-listen :8443` (direct mTLS write-only), `-read-listen 127.0.0.1:8080` (read/UI/MCP), and Admin plane via local CLI over a `0600` Unix domain socket (`secmon-server admin …`) (§7.4, §7.5). |
+| D33 | 2026-12-28 | Initial fleet & vulnerability matching priority: Debian (`dpkg`/OSV), Node (`npm`/OSV), Go (`golang`/OSV), FreeBSD (`pkg`/VuXML), and SmartOS (`pkgsrc`/`pkg-vulnerabilities`) (§1.2, §11). |
+| D34 | 2026-12-28 | Canary return path confirmed: query-out (Axiom adapter first) as primary, syslog-in (ring-buffered) as default without a queryable store, and local check as diagnostic (§10). |
 
 ## 18. Implementation status
 
@@ -1707,16 +1722,4 @@ this spec, roughly in the order they should be fixed:
 
 ## 19. Open questions
 
-1. **Canary return path.** Confirm the proposal in §10: query out as
-   primary (Axiom as the first adapter), syslog in as the default without
-   a queryable store, local check as a diagnostic.
-2. **vulntools.net API access.** Does the sync-status endpoint need
-   authentication from localhost, and is there a read-only token or role
-   the collector can use?
-3. **vivantrural.com.** While it's in development, should it adopt the
-   §5.2 record format for its state from the start? That would make it
-   the first service on the generic `svc-records` collector.
-4. **OS lifecycle data source.** Confirm `endoflife.date` JSON API as the
-   default `sync.endoflife.*` upstream (with optional local policy
-   overrides for custom/internal OS builds) and confirm 90 days as the
-   default `os_eol_warn_days`.
+None currently open (all draft 7 questions resolved in D29–D34).

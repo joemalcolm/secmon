@@ -1,4 +1,4 @@
-module secmon
+module github.com/joemalcolm/secmon
 
 go 1.25.1
 

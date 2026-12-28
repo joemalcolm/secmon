@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"secmon/internal/proto"
+	"github.com/joemalcolm/secmon/internal/proto"
 )
 
 // DefaultMaxClockSkew is the default allowed forward skew for past-oriented

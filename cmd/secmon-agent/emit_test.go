@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"secmon/internal/proto"
+	"github.com/joemalcolm/secmon/internal/proto"
 )
 
 func TestRunEmit_KVAndList(t *testing.T) {

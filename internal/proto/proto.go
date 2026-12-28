@@ -12,7 +12,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"secmon/internal/jcs"
+	"github.com/joemalcolm/secmon/internal/jcs"
 )
 
 const (

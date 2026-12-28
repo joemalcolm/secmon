@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"secmon/internal/jcs"
+	"github.com/joemalcolm/secmon/internal/jcs"
 )
 
 func TestValidKey(t *testing.T) {

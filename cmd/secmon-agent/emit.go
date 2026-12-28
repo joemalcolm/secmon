@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"secmon/internal/proto"
-	"secmon/internal/registry"
+	"github.com/joemalcolm/secmon/internal/proto"
+	"github.com/joemalcolm/secmon/internal/registry"
 )
 
 // runEmit implements the $SECMON_EMIT helper (§5.4):

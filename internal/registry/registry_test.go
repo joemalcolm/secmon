@@ -101,19 +101,27 @@ func TestValidatePURL(t *testing.T) {
 		"PKG:deb/debian/bash@5.2",
 		"pkg:/debian/bash@5.2",
 		"pkg:1bad/debian/bash@5.2",
+		"pkg:deb_bad/debian/bash@5.2",
 		"pkg:deb",
 		"pkg:deb/",
 		"pkg:deb/debian/@1.0",
 		"pkg:deb/debian/bash@",
 		"pkg:deb/debian//bash@1.0",
+		"pkg:deb/debian%ZZ/bash@1.0",
+		"pkg:deb/debian/bash@1.0%ZZ",
 		"pkg:deb/debian/bash@1.0?",
 		"pkg:deb/debian/bash@1.0?arch=amd64&arch=arm64",
 		"pkg:deb/debian/bash@1.0?BadKey=1",
+		"pkg:deb/debian/bash@1.0?a!b=1",
+		"pkg:deb/debian/bash@1.0?arch=x%ZZ",
 		"pkg:deb/debian/bash@1.0?arch=",
 		"pkg:deb/debian/bash@1.0#../etc/passwd",
+		"pkg:deb/debian/bash@1.0#a//b",
+		"pkg:deb/debian/bash@1.0#a%ZZ",
 		"pkg:deb/debian/bash@1.0#",
 		"pkg:deb/debian/bash%ZZ@1.0",
 		"pkg:deb/debian/bash 1@1.0",
+		string([]byte{'p', 'k', 'g', ':', 0xff}),
 		"pkg:deb/debian/" + strings.Repeat("a", MaxPURLBytes),
 	}
 	for _, p := range invalid {
@@ -178,4 +186,46 @@ func TestHelpersAndRequiredKeys(t *testing.T) {
 	if len(svcMissing) != 7 {
 		t.Fatalf("expected 7 required keys for service, got %d: %v", len(svcMissing), svcMissing)
 	}
+
+	// Edge cases for StripObserverPrefix, validSourceSegment, and ValidateValue scalar/date/int checks.
+	for _, bad := range []string{"ext.", "ext.alias.", "ext..key", "notext.a.b"} {
+		if _, _, ok := StripObserverPrefix(bad); ok {
+			t.Errorf("StripObserverPrefix(%q) = ok, want false", bad)
+		}
+	}
+	if _, ok := Lookup("sync..status"); ok {
+		t.Error("expected empty sync source to fail Lookup")
+	}
+	if _, ok := Lookup("sync.bad$src.status"); ok {
+		t.Error("expected illegal char sync source to fail Lookup")
+	}
+	if err := ValidateValue("os.id", "has\x00nul", time.Now(), DefaultMaxClockSkew); err == nil {
+		t.Error("expected error for NUL scalar")
+	}
+	if err := ValidateValue("os.support_end", "2026-ab-01", time.Now(), DefaultMaxClockSkew); err == nil {
+		t.Error("expected error for non-digit ISO date")
+	}
+	if err := ValidateValue("boot.time", "notanint", time.Now(), DefaultMaxClockSkew); err == nil {
+		t.Error("expected error for non-int boot.time")
+	}
+	if err := ValidateList("unregistered.list", []string{"anything"}); err != nil {
+		t.Errorf("unregistered list should pass: %v", err)
+	}
+}
+
+func FuzzValidatePURL(f *testing.F) {
+	f.Add("pkg:deb/debian/openssl@3.0.15-1~deb12u1?arch=amd64&distro=debian-12&upstream=openssl")
+	f.Add("pkg:npm/%40babel/core@7.24.0")
+	f.Add("pkg:golang/github.com/joemalcolm/secmon@v0.2.0#internal/proto")
+	f.Add("pkg:deb/debian/bash@5.2?a=1&a=2")
+	f.Add("")
+	f.Fuzz(func(t *testing.T, s string) {
+		err := ValidatePURL(s)
+		if err != nil {
+			return
+		}
+		if len(s) > MaxPURLBytes || !strings.HasPrefix(s, "pkg:") {
+			t.Fatalf("accepted invalid purl %q", s)
+		}
+	})
 }

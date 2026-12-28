@@ -1,10 +1,13 @@
 package jcs
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"math"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestMarshalStringSlice_NoHTMLEscaping(t *testing.T) {
@@ -160,4 +163,52 @@ func TestMarshal_CompositeTypes(t *testing.T) {
 	if string(got) != want {
 		t.Fatalf("got %s, want %s", got, want)
 	}
+
+	// Direct WriteString, UTF-16 prefix/equality/surrogate-tie coverage, and nested invalid UTF-8 errors.
+	var buf bytes.Buffer
+	if err := WriteString(&buf, "ok<>&"); err != nil || buf.String() != `"ok<>&"` {
+		t.Fatalf("WriteString = %q, err=%v", buf.String(), err)
+	}
+	if compareUTF16("a", "a") != 0 || compareUTF16("a", "ab") >= 0 || compareUTF16("ab", "a") <= 0 {
+		t.Fatal("compareUTF16 prefix/equality check failed")
+	}
+	if compareUTF16("\U0001f600a", "\U0001f600b") >= 0 || compareUTF16("\U0001f600b", "\U0001f600a") <= 0 {
+		t.Fatal("compareUTF16 surrogate tie check failed")
+	}
+	badUTF8 := string([]byte{0xff})
+	for _, v := range []any{
+		[]string{badUTF8},
+		[]any{badUTF8},
+		map[string]string{"ok": badUTF8},
+		map[string]any{"ok": badUTF8},
+	} {
+		if _, err := Marshal(v); err == nil {
+			t.Errorf("expected error for invalid UTF-8 in %T", v)
+		}
+	}
+}
+
+func FuzzJCSRoundTrip(f *testing.F) {
+	f.Add("hello<>&\u2028\u2029", "\b\f\n\r\t\x00\x1f😀")
+	f.Add("", "pkg:deb/debian/bash@5.2?arch=amd64&distro=debian-12")
+	f.Fuzz(func(t *testing.T, a, b string) {
+		items := []string{a, b}
+		raw, err := MarshalStringSlice(items)
+		if !utf8.ValidString(a) || !utf8.ValidString(b) {
+			if err == nil {
+				t.Fatalf("expected invalid UTF-8 error for %q %q", a, b)
+			}
+			return
+		}
+		if err != nil {
+			t.Fatalf("MarshalStringSlice valid UTF-8 failed: %v", err)
+		}
+		var decoded []string
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			t.Fatalf("json.Unmarshal failed on JCS output %q: %v", string(raw), err)
+		}
+		if len(decoded) != 2 || decoded[0] != a || decoded[1] != b {
+			t.Fatalf("round-trip mismatch: got %#v, want %#v", decoded, items)
+		}
+	})
 }

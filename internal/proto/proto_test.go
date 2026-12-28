@@ -2,13 +2,19 @@ package proto
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/joemalcolm/secmon/internal/jcs"
 )
+
+type failReader struct{}
+
+func (failReader) Read([]byte) (int, error) { return 0, errors.New("read fault") }
 
 func TestValidKey(t *testing.T) {
 	valid := []string{"a", "0", "os.version", "pkg.inventory.sha256", "sync.cisa-kev.last_success", strings.Repeat("a", MaxKeyBytes)}
@@ -490,5 +496,51 @@ func TestProto_MalformedAndBoundaryPaths(t *testing.T) {
 	}
 	if _, err := EncodeListRecord("ok", make([]string, MaxListElements+1)); err == nil {
 		t.Error("expected error for >MaxListElements in EncodeListRecord")
+	}
+
+	// Reader fault injection.
+	if _, err := ParseCollectorOutput(failReader{}); err == nil {
+		t.Error("expected read error in ParseCollectorOutput")
+	}
+	if _, err := DecodeSnapshot(failReader{}); err == nil {
+		t.Error("expected read error in DecodeSnapshot")
+	}
+}
+
+func TestDecodeSnapshot_DifferentialAgainstStdlibJSON(t *testing.T) {
+	items := []string{
+		"pkg:deb/debian/openssl@3.0.15-1~deb12u1?arch=amd64&distro=debian-12",
+		"pkg:golang/github.com/joemalcolm/secmon@v0.2.0",
+	}
+	h, err := jcs.HashStringSlice(items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orig := Snapshot{
+		Proto:       Version,
+		AssetID:     "linux:dmi:4c4c4544-0042-3510-8051-b4c04f4e3732",
+		Seq:         7,
+		CollectedAt: 1798459200,
+		Collectors: map[string]CollectorResult{
+			"00-identity": {Status: "ok", Ms: 12, KV: map[string]string{"asset.id": "linux:dmi:4c4c4544-0042-3510-8051-b4c04f4e3732", "host.name": "web-01"}},
+			"30-packages": {Status: "ok", Ms: 85, KV: map[string]string{"pkg.inventory.sha256": h, "pkg.inventory.count": "2"}},
+			"40-logging":  {Status: "error", Ms: 30000, Error: "timeout <30s>", KV: map[string]string{}},
+		},
+		Lists: map[string][]string{h: items},
+	}
+	raw, err := json.Marshal(orig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotStrict, err := DecodeSnapshotBytes(raw)
+	if err != nil {
+		t.Fatalf("DecodeSnapshotBytes: %v", err)
+	}
+	var gotStd Snapshot
+	if err := json.Unmarshal(raw, &gotStd); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
+	}
+	if !reflect.DeepEqual(*gotStrict, gotStd) {
+		t.Fatalf("differential mismatch:\nstrict=%#v\nstdlib=%#v", *gotStrict, gotStd)
 	}
 }

@@ -7,6 +7,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 )
@@ -14,46 +15,50 @@ import (
 const agentVersion = "0.2.0-dev"
 
 func main() {
-	if filepath.Base(os.Args[0]) == "secmon-emit" {
-		if err := runEmit(os.Args[1:], os.Stdin, os.Stdout); err != nil {
-			fmt.Fprintf(os.Stderr, "secmon-emit: %v\n", err)
-			os.Exit(1)
+	selfExe, _ := os.Executable()
+	os.Exit(run(os.Args[0], os.Args[1:], selfExe, os.Stdin, os.Stdout, os.Stderr))
+}
+
+func run(argv0 string, args []string, selfExe string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if filepath.Base(argv0) == "secmon-emit" {
+		if err := runEmit(args, stdin, stdout); err != nil {
+			fmt.Fprintf(stderr, "secmon-emit: %v\n", err)
+			return 1
 		}
-		return
+		return 0
 	}
 
-	if len(os.Args) >= 2 {
-		switch os.Args[1] {
+	if len(args) >= 1 {
+		switch args[0] {
 		case "emit":
-			if err := runEmit(os.Args[2:], os.Stdin, os.Stdout); err != nil {
-				fmt.Fprintf(os.Stderr, "secmon-agent emit: %v\n", err)
-				os.Exit(1)
+			if err := runEmit(args[1:], stdin, stdout); err != nil {
+				fmt.Fprintf(stderr, "secmon-agent emit: %v\n", err)
+				return 1
 			}
-			return
+			return 0
 		case "kv", "list":
 			// Allows $SECMON_EMIT to point directly at the secmon-agent binary.
-			if err := runEmit(os.Args[1:], os.Stdin, os.Stdout); err != nil {
-				fmt.Fprintf(os.Stderr, "secmon-agent %s: %v\n", os.Args[1], err)
-				os.Exit(1)
+			if err := runEmit(args, stdin, stdout); err != nil {
+				fmt.Fprintf(stderr, "secmon-agent %s: %v\n", args[0], err)
+				return 1
 			}
-			return
+			return 0
 		case "run-collector":
-			selfExe, err := os.Executable()
-			if err != nil {
-				fmt.Fprintf(os.Stderr, "secmon-agent: executable path: %v\n", err)
-				os.Exit(1)
+			if selfExe == "" {
+				fmt.Fprintln(stderr, "secmon-agent: executable path unknown")
+				return 1
 			}
-			if err := runCollectorCmd(os.Args[2:], selfExe, os.Stdout, os.Stderr); err != nil {
-				fmt.Fprintf(os.Stderr, "secmon-agent run-collector: %v\n", err)
-				os.Exit(1)
+			if err := runCollectorCmd(args[1:], selfExe, stdout, stderr); err != nil {
+				fmt.Fprintf(stderr, "secmon-agent run-collector: %v\n", err)
+				return 1
 			}
-			return
+			return 0
 		case "version":
-			fmt.Println(agentVersion)
-			return
+			fmt.Fprintln(stdout, agentVersion)
+			return 0
 		}
 	}
 
-	fmt.Fprintf(os.Stderr, "secmon-agent %s: daemon runner scheduled for Milestone 1; available commands: emit, run-collector, version\n", agentVersion)
-	os.Exit(2)
+	fmt.Fprintf(stderr, "secmon-agent %s: daemon runner scheduled for Milestone 1; available commands: emit, run-collector, version\n", agentVersion)
+	return 2
 }

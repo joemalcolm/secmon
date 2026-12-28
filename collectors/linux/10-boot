@@ -1,19 +1,23 @@
 #!/bin/sh
-# Boot identity and time. boot.id changes on every kernel boot and is the
-# reboot signal; boot.time (unix seconds) is kept alongside for reporting.
-# Inside a container both belong to the host kernel, so container.started
-# records when this container's pid 1 started.
-set -u
+# Boot identity and time (protocol v2, §8.1 & §8.4).
+# Inside a container boot.id and boot.time belong to the host kernel, so
+# proc1.started records when PID 1 in this subject's namespace started.
+set -eu
 
-boot_id=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
-btime=$(awk '$1 == "btime" { print $2 }' /proc/stat 2>/dev/null)
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+ROOT=${SECMON_ROOT:-}
 
-[ -n "$boot_id" ] && echo "boot.id=$boot_id"
-[ -n "$btime" ] && echo "boot.time=$btime"
+boot_id=$(cat "$ROOT/proc/sys/kernel/random/boot_id" 2>/dev/null | tr -d '\r\n' || true)
+btime=$(awk '$1 == "btime" { print $2; exit }' "$ROOT/proc/stat" 2>/dev/null || true)
 
-if [ -n "${btime:-}" ] && [ -r /proc/1/stat ]; then
-	# starttime is field 22; strip "pid (comm) " first since comm may contain spaces.
-	ticks=$(sed 's/^.*) //' /proc/1/stat | awk '{ print $20 }')
+[ -n "$boot_id" ] && "$EMIT" kv boot.id "$boot_id"
+[ -n "$btime" ] && "$EMIT" kv boot.time "$btime"
+
+if [ -n "$btime" ] && [ -r "$ROOT/proc/1/stat" ]; then
+	# starttime is field 22; strip "pid (comm) " first since comm may contain spaces or parens.
+	ticks=$(sed 's/^.*) //' "$ROOT/proc/1/stat" 2>/dev/null | awk '{ print $20 }' || true)
 	hz=$(getconf CLK_TCK 2>/dev/null || echo 100)
-	[ -n "$ticks" ] && echo "proc1.started=$((btime + ticks / hz))"
+	if [ -n "$ticks" ] && [ "$hz" -gt 0 ] 2>/dev/null; then
+		"$EMIT" kv proc1.started "$((btime + ticks / hz))"
+	fi
 fi

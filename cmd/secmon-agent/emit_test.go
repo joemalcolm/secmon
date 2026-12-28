@@ -49,8 +49,11 @@ func TestRunDispatch(t *testing.T) {
 	if code := run("secmon-agent", []string{"run-collector", "/no/such"}, "/bin/agent", nil, &out, &errBuf); code != 1 {
 		t.Fatalf("run-collector missing file: code=%d", code)
 	}
-	if code := run("secmon-agent", nil, "/bin/agent", nil, &out, &errBuf); code != 2 {
-		t.Fatalf("no args: code=%d", code)
+	if code := run("secmon-agent", []string{"-bad-flag"}, "/bin/agent", nil, &out, &errBuf); code != 1 {
+		t.Fatalf("bad flag: code=%d", code)
+	}
+	if code := run("secmon-agent", []string{"sandbox-exec"}, "/bin/agent", nil, &out, &errBuf); code != 1 {
+		t.Fatalf("sandbox-exec no target: code=%d", code)
 	}
 }
 

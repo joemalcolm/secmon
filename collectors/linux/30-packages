@@ -1,35 +1,98 @@
 #!/bin/sh
-# Installed package inventory, as a blob of tab-separated lines:
-#   name  version  arch  source-name  source-version
-# Source package fields matter for CVE matching: Debian/Ubuntu advisories are
-# keyed by source package. Empty fields are left empty.
-set -u
+# Installed OS package inventory as sorted Package URLs (protocol v2, §8.1 & §8.2).
+set -eu
 
-if command -v dpkg-query >/dev/null 2>&1; then
-	echo "pkg.manager=dpkg"
-	echo "pkg.inventory<<__SECMON_EOF__"
-	dpkg-query -W -f '${db:Status-Abbrev}\t${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Version}\n' 2>/dev/null |
-		awk -F '\t' '$1 ~ /^ii/ { print $2 "\t" $3 "\t" $4 "\t" $5 "\t" $6 }' | LC_ALL=C sort
-	echo "__SECMON_EOF__"
-elif command -v rpm >/dev/null 2>&1; then
-	echo "pkg.manager=rpm"
-	echo "pkg.inventory<<__SECMON_EOF__"
-	rpm -qa --qf '%{NAME}\t%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}\t%{ARCH}\t%{SOURCERPM}\t\n' 2>/dev/null | LC_ALL=C sort
-	echo "__SECMON_EOF__"
-elif command -v apk >/dev/null 2>&1; then
-	echo "pkg.manager=apk"
-	echo "pkg.inventory<<__SECMON_EOF__"
-	# "name-1.2.3-r0 x86_64 {origin} (license) [installed]"
-	apk list -I 2>/dev/null |
-		sed -n 's/^\(.*\)-\([^-]*-r[0-9]*\) \([^ ]*\) {\([^}]*\)}.*/\1\t\2\t\3\t\4\t\2/p' | LC_ALL=C sort
-	echo "__SECMON_EOF__"
-else
-	echo "pkg.manager=none"
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+ROOT=${SECMON_ROOT:-}
+
+os_id="linux"
+os_ver=""
+if [ -r "$ROOT/etc/os-release" ]; then
+	while IFS='=' read -r k v || [ -n "${k:-}" ]; do
+		v=${v%$(printf '\r')}
+		case "$v" in
+			\"*\") v=${v#\"}; v=${v%\"} ;;
+			\'*\') v=${v#\'}; v=${v%\'} ;;
+		esac
+		case "$k" in
+			ID) [ -n "$v" ] && os_id=$v ;;
+			VERSION_ID) os_ver=$v ;;
+		esac
+	done < "$ROOT/etc/os-release"
 fi
 
-# Debian/Ubuntu flag set by package hooks when a reboot is needed.
-if [ -e /var/run/reboot-required ]; then
-	echo "pkg.reboot_required=yes"
+distro="$os_id"
+[ -n "$os_ver" ] && distro="$os_id-$os_ver"
+
+# Percent-encode purl components in POSIX awk (leaves unreserved chars + . _ - ~).
+AWK_PURL='
+BEGIN {
+	for (i = 0; i < 256; i++) ord[sprintf("%c", i)] = i
+}
+function pct(s,    out, i, c) {
+	out = ""
+	for (i = 1; i <= length(s); i++) {
+		c = substr(s, i, 1)
+		if (c ~ /[A-Za-z0-9._~-]/) out = out c
+		else out = out sprintf("%%%02X", ord[c])
+	}
+	return out
+}
+'
+
+if command -v dpkg-query >/dev/null 2>&1; then
+	"$EMIT" kv pkg.manager dpkg
+	dpkg-query -W -f '${db:Status-Abbrev}\t${Package}\t${Version}\t${Architecture}\t${source:Package}\n' 2>/dev/null |
+		awk -F '\t' -v os_id="$os_id" -v distro="$distro" "$AWK_PURL"'
+		$1 ~ /^ii/ && $2 != "" && $3 != "" {
+			p = "pkg:deb/" pct(os_id) "/" pct($2) "@" pct($3)
+			sep = "?"
+			if ($4 != "") { p = p sep "arch=" pct($4); sep = "&" }
+			if (distro != "") { p = p sep "distro=" pct(distro); sep = "&" }
+			if ($5 != "" && $5 != $2) { p = p sep "upstream=" pct($5); sep = "&" }
+			print p
+		}' | LC_ALL=C sort -u | "$EMIT" list pkg.inventory
+elif command -v rpm >/dev/null 2>&1; then
+	"$EMIT" kv pkg.manager rpm
+	rpm -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}-%{RELEASE}\t%{ARCH}\n' 2>/dev/null |
+		awk -F '\t' -v os_id="$os_id" -v distro="$distro" "$AWK_PURL"'
+		$1 != "" && $1 != "gpg-pubkey" && $3 != "" {
+			p = "pkg:rpm/" pct(os_id) "/" pct($1) "@" pct($3)
+			sep = "?"
+			if ($4 != "" && $4 != "(none)") { p = p sep "arch=" pct($4); sep = "&" }
+			if ($2 != "" && $2 != "(none)" && $2 != "0") { p = p sep "epoch=" pct($2); sep = "&" }
+			if (distro != "") { p = p sep "distro=" pct(distro); sep = "&" }
+			print p
+		}' | LC_ALL=C sort -u | "$EMIT" list pkg.inventory
+elif command -v apk >/dev/null 2>&1; then
+	"$EMIT" kv pkg.manager apk
+	apk list -I 2>/dev/null |
+		awk -v distro="$distro" "$AWK_PURL"'
+		{
+			nv = $1
+			arch = $2
+			# Match last "-<digit>...-r<digits>" suffix so hyphenated package names/versions work.
+			if (match(nv, /-[0-9][^ ]*-r[0-9]+$/)) {
+				name = substr(nv, 1, RSTART - 1)
+				ver = substr(nv, RSTART + 1)
+				origin = ""
+				if (match($0, /\{[^}]+\}/)) {
+					origin = substr($0, RSTART + 1, RLENGTH - 2)
+				}
+				p = "pkg:apk/alpine/" pct(name) "@" pct(ver)
+				sep = "?"
+				if (arch != "") { p = p sep "arch=" pct(arch); sep = "&" }
+				if (distro != "") { p = p sep "distro=" pct(distro); sep = "&" }
+				if (origin != "" && origin != name) { p = p sep "upstream=" pct(origin); sep = "&" }
+				print p
+			}
+		}' | LC_ALL=C sort -u | "$EMIT" list pkg.inventory
+else
+	"$EMIT" kv pkg.manager none
+fi
+
+if [ -e "$ROOT/var/run/reboot-required" ]; then
+	"$EMIT" kv pkg.reboot_required yes
 elif command -v dpkg-query >/dev/null 2>&1; then
-	echo "pkg.reboot_required=no"
+	"$EMIT" kv pkg.reboot_required no
 fi

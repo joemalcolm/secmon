@@ -1,21 +1,41 @@
 #!/bin/sh
-# Operating system and kernel versions.
-set -u
+# Operating system and kernel versions (protocol v2, §8.1).
+set -eu
 
-if [ -r /etc/os-release ]; then
-	# Values may be quoted; strip one level of single or double quotes.
-	while IFS='=' read -r k v; do
-		v=${v#\"}; v=${v%\"}; v=${v#\'}; v=${v%\'}
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+ROOT=${SECMON_ROOT:-}
+
+"$EMIT" kv os.type linux
+
+if [ -r "$ROOT/etc/os-release" ]; then
+	while IFS='=' read -r k v || [ -n "${k:-}" ]; do
 		case "$k" in
-			ID) echo "os.id=$v" ;;
-			VERSION_ID) echo "os.version_id=$v" ;;
-			VERSION_CODENAME) echo "os.codename=$v" ;;
-			PRETTY_NAME) echo "os.pretty_name=$v" ;;
+			""|\#*) continue ;;
 		esac
-	done < /etc/os-release
+		v=${v%$(printf '\r')}
+		# Strip one level of matching single or double quotes.
+		case "$v" in
+			\"*\") v=${v#\"}; v=${v%\"} ;;
+			\'*\') v=${v#\'}; v=${v%\'} ;;
+		esac
+		[ -z "$v" ] && continue
+		case "$k" in
+			ID) "$EMIT" kv os.id "$v" ;;
+			NAME) "$EMIT" kv os.name "$v" ;;
+			VERSION_ID) "$EMIT" kv os.version "$v" ;;
+			PRETTY_NAME) "$EMIT" kv os.description "$v" ;;
+			SUPPORT_END)
+				# Emit only if valid YYYY-MM-DD shape (§5.5, §9.6).
+				case "$v" in
+					[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9])
+						"$EMIT" kv os.support_end "$v" ;;
+				esac
+				;;
+		esac
+	done < "$ROOT/etc/os-release"
 fi
 
-echo "kernel.name=$(uname -s)"
-echo "kernel.release=$(uname -r)"
-echo "kernel.version=$(uname -v)"
-echo "arch=$(uname -m)"
+"$EMIT" kv kernel.name "$(uname -s)"
+"$EMIT" kv kernel.release "$(uname -r)"
+"$EMIT" kv kernel.version "$(uname -v)"
+"$EMIT" kv kernel.machine "$(uname -m)"

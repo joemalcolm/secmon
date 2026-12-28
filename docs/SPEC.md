@@ -1707,11 +1707,11 @@ this spec, roughly in the order they should be fixed:
 
 | # | Area | v1 (implemented) | v2 (this spec) |
 |---|---|---|---|
-| 1 | Collector output | JSON Lines + `$SECMON_EMIT` + fail-closed parser implemented (`M0`/`T0`); Linux collector rewrite pending (`M1`) | JSON Lines + emit helper; fail closed (§5) |
-| 2 | Collector failure | keys look removed, causing false events | carried forward (§5.3, §6.5) |
-| 3 | Identity | `machine-id` before DMI; no pinning; Linux only | §4.2, §4.5 |
-| 4 | Key names | secmon-only names (`asset.hostname`, `arch`, `os.version_id`, `log.dev_log`, …) | OTel names where meanings match; `log.dev_log` dropped (§8) |
-| 5 | Inventory | TSV lines | purl list (§8.2) |
+| 1 | Collector output | JSON Lines + `$SECMON_EMIT` + fail-closed parser + Linux & svc collectors implemented (`M0`–`M1`) | JSON Lines + emit helper; fail closed (§5) |
+| 2 | Collector failure | Agent-side fail-closed discard implemented (`M1`); server carry-forward pending (`M3`) | carried forward (§5.3, §6.5) |
+| 3 | Identity | DMI-first + pinning + container hint separation implemented for Linux (`M1`); FreeBSD/illumos pending (`M8`) | §4.2, §4.5 |
+| 4 | Key names | OTel + v2 keys implemented in agent/collectors (`M0`–`M1`); `log.dev_log` dropped | OTel names where meanings match; `log.dev_log` dropped (§8) |
+| 5 | Inventory | Sorted purl lists implemented for dpkg/rpm/apk + Go/npm/Composer lockfiles (`M1`) | purl list (§8.2) |
 | 6 | Auth & planes | shared bearer token on writes; unauthenticated read UI/API on same listener | pinned keys + enrolment tokens; separate write/read/admin planes (§7) |
 | 7 | Reporter/subject | reporter is always the subject | grants, primary/observer (§6.2) |
 | 8 | Body | one flat `kv` map; `/v1/snapshot` | `kv` per collector with status; JCS-hashed lists; `/v2/snapshot` |

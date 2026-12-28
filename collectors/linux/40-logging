@@ -1,31 +1,63 @@
 #!/bin/sh
-# Logging posture: which log daemons/forwarders run, and an end-to-end canary.
-#
-# The canary is a syslog message "secmon-canary nonce=<hex>". The server
-# expects to see that nonce arrive through the logging pipeline (e.g. via its
-# syslog listener, or a log store it queries). If it doesn't, logging is
-# broken somewhere between this asset and the destination. "submitted" only
-# means logger(1) exited 0, which it does even with no syslog socket.
-set -u
+# Logging posture and end-to-end canary emission (protocol v2, §8.1 & §10).
+set -eu
 
-running() {
-	for c in /proc/[0-9]*/comm; do
-		cat "$c" 2>/dev/null
-	done | sort -u
-}
-procs=$(running)
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+STATE=${SECMON_STATE_DIR:-/var/lib/secmon/state/self/40-logging}
+ROOT=${SECMON_ROOT:-}
+
+# Single-process scan of /proc/[0-9]*/comm (avoids per-PID cat forks).
+procs=$(awk 'FNR == 1 { print }' "$ROOT"/proc/[0-9]*/comm 2>/dev/null | sort -u || true)
 has() { printf '%s\n' "$procs" | grep -qxE "$1"; }
-first() { for p in "$@"; do has "$p" && { echo "$p"; return; }; done; echo none; }
+first() {
+	for p in "$@"; do
+		if has "$p"; then
+			printf '%s\n' "$p"
+			return 0
+		fi
+	done
+	printf 'none\n'
+}
 
-echo "log.syslog=$(first rsyslogd syslog-ng syslogd systemd-journal)"
-echo "log.auditd=$(has auditd && echo running || echo stopped)"
-echo "log.forwarder=$(first fluent-bit vector filebeat promtail alloy otelcol otelcol-contrib splunkd nxlog)"
-[ -S /dev/log ] && echo "log.dev_log=present" || echo "log.dev_log=absent"
+"$EMIT" kv log.syslog "$(first rsyslogd syslog-ng syslogd systemd-journal)"
+"$EMIT" kv log.auditd "$(has auditd && echo running || echo stopped)"
+"$EMIT" kv log.forwarder "$(first fluent-bit vector filebeat promtail alloy otelcol otelcol-contrib splunkd nxlog)"
 
-nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-echo "log.canary.nonce=$nonce"
-if command -v logger >/dev/null 2>&1 && logger -t secmon-canary "nonce=$nonce" 2>/dev/null; then
-	echo "log.canary.submitted=yes"
+# Local diagnostic check for the previous canary (§10).
+last_file="$STATE/last-canary"
+if [ -s "$last_file" ]; then
+	prev_nonce=$(tr -d '\r\n' < "$last_file" 2>/dev/null || true)
+	if [ "${#prev_nonce}" -eq 32 ]; then
+		found=no
+		if [ -n "${SECMON_LOCAL_LOG:-}" ] && [ -r "$SECMON_LOCAL_LOG" ]; then
+			grep -Fq "nonce=$prev_nonce" "$SECMON_LOCAL_LOG" 2>/dev/null && found=yes
+		elif [ -z "$ROOT" ] && command -v journalctl >/dev/null 2>&1 && journalctl -t secmon-canary -n 200 --no-pager 2>/dev/null | grep -Fq "nonce=$prev_nonce"; then
+			found=yes
+		elif [ -r "$ROOT/var/log/syslog" ] && grep -Fq "nonce=$prev_nonce" "$ROOT/var/log/syslog" 2>/dev/null; then
+			found=yes
+		elif [ -r "$ROOT/var/log/messages" ] && grep -Fq "nonce=$prev_nonce" "$ROOT/var/log/messages" 2>/dev/null; then
+			found=yes
+		fi
+		if [ "$found" = yes ]; then
+			"$EMIT" kv log.canary.local found
+		else
+			"$EMIT" kv log.canary.local absent
+		fi
+	fi
+fi
+
+# Generate 128-bit random hex nonce and emit via RFC 5424 syslog interface.
+nonce=$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \t\r\n' || true)
+if [ "${#nonce}" -ne 32 ]; then
+	echo "failed to generate 32-hex canary nonce" >&2
+	exit 1
+fi
+"$EMIT" kv log.canary.nonce "$nonce"
+
+if command -v logger >/dev/null 2>&1 && logger -t secmon-canary -p user.notice "nonce=$nonce" 2>/dev/null; then
+	"$EMIT" kv log.canary.submitted yes
+	mkdir -p "$STATE" 2>/dev/null || true
+	printf '%s\n' "$nonce" > "$last_file.tmp.$$" 2>/dev/null && mv "$last_file.tmp.$$" "$last_file" 2>/dev/null || true
 else
-	echo "log.canary.submitted=no"
+	"$EMIT" kv log.canary.submitted no
 fi

@@ -1,71 +1,110 @@
 #!/bin/sh
-# Asset identity.
-#
-# Emits asset.id: a unique, stable, textual identifier of the form
-#   <scheme>:<namespace>:<value>
-# chosen by the first rule that applies:
-#
-#   1. $SECMON_ASSET_ID set by the operator              (used verbatim)
-#   2. container with a discoverable container id        container:<runtime>:<id>
-#   3. kubernetes pod without a container id             k8s:<namespace>/<pod>
-#   4. container, nothing else                           container:<runtime>:uuid:<persisted>
-#   5. host or VM with /etc/machine-id                   linux:machine-id:<id>
-#   6. host or VM with a readable DMI product uuid       linux:dmi:<uuid>
-#   7. fallback                                          linux:uuid:<persisted>
-#
-# Every hint found is also emitted as id.* so the server can correlate assets
-# (e.g. a reinstall keeps id.dmi_uuid but changes id.machine_id; a cloned
-# image with a duplicated machine-id shows two different id.dmi_uuid values).
-set -u
-state=${SECMON_STATE_DIR:-/var/lib/secmon}
+# Asset identity collector (protocol v2, §4 & §8.1).
+# Emits strict JSONL via $SECMON_EMIT.
+set -eu
 
-emit() { [ -n "$2" ] && printf '%s=%s\n' "$1" "$2"; return 0; }
-first_hex64() { grep -Eo '[0-9a-f]{64}' | head -n 1; }
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+STATE=${SECMON_STATE_DIR:-/var/lib/secmon/state/self/00-identity}
+ROOT=${SECMON_ROOT:-}
+
+emit() { [ -n "$2" ] && "$EMIT" kv "$1" "$2"; return 0; }
+trim() { printf '%s' "$1" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+first_hex64() { grep -Eo '[0-9a-f]{64}' | head -n 1 || true; }
+
 persisted_uuid() {
-	f=$state/asset-uuid
+	f="$STATE/asset-uuid"
+	mkdir -p "$STATE" 2>/dev/null || true
 	if [ ! -s "$f" ]; then
-		cat /proc/sys/kernel/random/uuid > "$f.tmp" 2>/dev/null && mv "$f.tmp" "$f"
+		if [ -r "$ROOT/proc/sys/kernel/random/uuid" ]; then
+			cat "$ROOT/proc/sys/kernel/random/uuid" > "$f.tmp.$$" 2>/dev/null && mv "$f.tmp.$$" "$f"
+		else
+			cat /proc/sys/kernel/random/uuid > "$f.tmp.$$" 2>/dev/null && mv "$f.tmp.$$" "$f"
+		fi
 	fi
-	cat "$f" 2>/dev/null
+	trim "$(cat "$f" 2>/dev/null || true)"
 }
 
-# --- hints
-machine_id=$(cat /etc/machine-id 2>/dev/null || cat /var/lib/dbus/machine-id 2>/dev/null)
-dmi_uuid=$(cat /sys/class/dmi/id/product_uuid 2>/dev/null | tr 'A-F' 'a-f')
-dmi_vendor=$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)
-dmi_product=$(cat /sys/class/dmi/id/product_name 2>/dev/null)
+is_placeholder_dmi() {
+	case "$1" in
+		""|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff|03000200-0400-0500-0006-000700080009)
+			return 0 ;;
+	esac
+	# Reject all-zero or all-f UUIDs of any formatting.
+	stripped=$(printf '%s' "$1" | tr -d '-')
+	case "$stripped" in
+		*[!0]*) ;;
+		*) return 0 ;;
+	esac
+	case "$stripped" in
+		*[!f]*) ;;
+		*) return 0 ;;
+	esac
+	return 1
+}
+
+normalize_arch() {
+	case "$1" in
+		x86_64|amd64) echo amd64 ;;
+		aarch64|arm64) echo arm64 ;;
+		armv7l|armv6l|arm*) echo arm32 ;;
+		i386|i486|i586|i686|x86) echo x86 ;;
+		ppc64|ppc64le) echo ppc64 ;;
+		ppc|powerpc) echo ppc32 ;;
+		s390x) echo s390x ;;
+		riscv64) echo riscv64 ;;
+		ia64) echo ia64 ;;
+		*) echo "" ;;
+	esac
+}
+
+# --- read hardware / OS hints
+machine_id=$(trim "$(cat "$ROOT/etc/machine-id" 2>/dev/null || cat "$ROOT/var/lib/dbus/machine-id" 2>/dev/null || true)")
+raw_dmi_uuid=$(trim "$(cat "$ROOT/sys/class/dmi/id/product_uuid" 2>/dev/null | tr 'A-F' 'a-f' || true)")
+dmi_vendor=$(trim "$(cat "$ROOT/sys/class/dmi/id/sys_vendor" 2>/dev/null || true)")
+dmi_product=$(trim "$(cat "$ROOT/sys/class/dmi/id/product_name" 2>/dev/null || true)")
+
+dmi_uuid=""
+dmi_uuid_invalid=""
+if [ -n "$raw_dmi_uuid" ]; then
+	if is_placeholder_dmi "$raw_dmi_uuid"; then
+		dmi_uuid_invalid=$raw_dmi_uuid
+	else
+		dmi_uuid=$raw_dmi_uuid
+	fi
+fi
 
 # --- container detection
 ctr_runtime=""
 if [ -n "${container:-}" ]; then
-	ctr_runtime=$container            # systemd convention: docker, podman, lxc, ...
-elif [ -f /run/.containerenv ]; then
+	ctr_runtime=$container
+elif [ -f "$ROOT/run/.containerenv" ]; then
 	ctr_runtime=podman
-elif [ -f /.dockerenv ]; then
+elif [ -f "$ROOT/.dockerenv" ]; then
 	ctr_runtime=docker
-elif grep -qE 'kubepods|docker|containerd|libpod|lxc' /proc/1/cgroup 2>/dev/null; then
+elif grep -qE 'kubepods|docker|containerd|libpod|lxc' "$ROOT/proc/1/cgroup" 2>/dev/null; then
 	ctr_runtime=oci
 fi
+
+k8s_ns=""
+k8s_pod=""
 if [ -n "${KUBERNETES_SERVICE_HOST:-}" ]; then
 	ctr_runtime=${ctr_runtime:-oci}
-	k8s_ns=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace 2>/dev/null)
+	k8s_ns=$(trim "$(cat "$ROOT/var/run/secrets/kubernetes.io/serviceaccount/namespace" 2>/dev/null || true)")
 	k8s_pod=${POD_NAME:-$(uname -n)}
 fi
 
 ctr_id=""
 if [ -n "$ctr_runtime" ]; then
-	# cgroup v1 paths carry the id; under cgroup v2 ("0::/") the id usually
-	# shows up in mountinfo via the bind-mounted hostname/resolv.conf files.
-	ctr_id=$(first_hex64 < /proc/self/cgroup 2>/dev/null)
-	[ -z "$ctr_id" ] && ctr_id=$(grep -E '/(docker/containers|containers/storage/overlay-containers|containerd)/' /proc/self/mountinfo 2>/dev/null | first_hex64)
-	[ -z "$ctr_id" ] && [ -f /run/.containerenv ] && ctr_id=$(sed -n 's/^id="\(.*\)"$/\1/p' /run/.containerenv)
+	ctr_id=$(first_hex64 < "$ROOT/proc/self/cgroup" 2>/dev/null || true)
+	[ -z "$ctr_id" ] && ctr_id=$(grep -E '/(docker/containers|containers/storage/overlay-containers|containerd)/' "$ROOT/proc/self/mountinfo" 2>/dev/null | first_hex64 || true)
+	[ -z "$ctr_id" ] && [ -f "$ROOT/run/.containerenv" ] && ctr_id=$(sed -n 's/^id="\(.*\)"$/\1/p' "$ROOT/run/.containerenv" | head -n 1 || true)
 fi
 
-# --- virtualisation (only meaningful when not a container)
+# --- virtualisation (only when not a container)
 virt=""
 if [ -z "$ctr_runtime" ]; then
-	if command -v systemd-detect-virt >/dev/null 2>&1; then
-		virt=$(systemd-detect-virt --vm 2>/dev/null)
+	if [ -z "$ROOT" ] && command -v systemd-detect-virt >/dev/null 2>&1; then
+		virt=$(systemd-detect-virt --vm 2>/dev/null || true)
 		[ "$virt" = none ] && virt=""
 	fi
 	if [ -z "$virt" ]; then
@@ -80,7 +119,7 @@ if [ -z "$ctr_runtime" ]; then
 			*bhyve*|*BHYVE*) virt=bhyve ;;
 		esac
 	fi
-	if [ -z "$virt" ] && grep -qw hypervisor /proc/cpuinfo 2>/dev/null; then
+	if [ -z "$virt" ] && grep -qw hypervisor "$ROOT/proc/cpuinfo" 2>/dev/null; then
 		virt=unknown
 	fi
 fi
@@ -97,40 +136,101 @@ else
 	lifecycle=${SECMON_LIFECYCLE:-long}
 fi
 
-# --- asset.id
+# --- resolve asset.id (§4.2) with identity pinning (§4.5)
+resolve_fresh() {
+	if [ -n "$ctr_id" ]; then
+		id="container:$ctr_runtime:$ctr_id"; source="container-id"; hint="$ctr_id"
+	elif [ -n "$k8s_pod" ]; then
+		id="k8s:${k8s_ns:-default}/$k8s_pod"; source="k8s-pod"; hint="${k8s_ns:-default}/$k8s_pod"
+	elif [ -n "$ctr_runtime" ]; then
+		u=$(persisted_uuid)
+		id="container:$ctr_runtime:uuid:$u"; source="persisted-uuid"; hint="$u"
+	elif [ -n "$dmi_uuid" ]; then
+		id="linux:dmi:$dmi_uuid"; source="dmi-uuid"; hint="$dmi_uuid"
+	elif [ -n "$machine_id" ]; then
+		id="linux:machine-id:$machine_id"; source="machine-id"; hint="$machine_id"
+	else
+		u=$(persisted_uuid)
+		id="linux:uuid:$u"; source="persisted-uuid"; hint="$u"
+	fi
+}
+
+read_pin_field() {
+	# Extracts a simple string field from single-line identity.json.
+	sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p' "$2" | head -n 1
+}
+
+write_pin() {
+	mkdir -p "$STATE" 2>/dev/null || return 0
+	printf '{"asset.id":"%s","source":"%s","hint":"%s"}\n' "$1" "$2" "$3" > "$STATE/identity.json.tmp.$$" &&
+		mv "$STATE/identity.json.tmp.$$" "$STATE/identity.json"
+}
+
+previous_id=""
 if [ -n "${SECMON_ASSET_ID:-}" ]; then
-	id=$SECMON_ASSET_ID; source=operator
-elif [ -n "$ctr_id" ]; then
-	id=container:$ctr_runtime:$ctr_id; source=container-id
-elif [ -n "${k8s_pod:-}" ]; then
-	id=k8s:${k8s_ns:-default}/$k8s_pod; source=k8s-pod
-elif [ -n "$ctr_runtime" ]; then
-	id=container:$ctr_runtime:uuid:$(persisted_uuid); source=persisted-uuid
-elif [ -n "$machine_id" ]; then
-	id=linux:machine-id:$machine_id; source=machine-id
-elif [ -n "$dmi_uuid" ]; then
-	id=linux:dmi:$dmi_uuid; source=dmi-uuid
+	id=$SECMON_ASSET_ID
+	source=operator
 else
-	id=linux:uuid:$(persisted_uuid); source=persisted-uuid
+	pin_file="$STATE/identity.json"
+	if [ -s "$pin_file" ]; then
+		pin_id=$(read_pin_field 'asset\.id' "$pin_file")
+		pin_src=$(read_pin_field 'source' "$pin_file")
+		pin_hint=$(read_pin_field 'hint' "$pin_file")
+		cur_hint=""
+		case "$pin_src" in
+			dmi-uuid) cur_hint=$dmi_uuid ;;
+			machine-id) cur_hint=$machine_id ;;
+			container-id) cur_hint=$ctr_id ;;
+			k8s-pod) [ -n "$k8s_pod" ] && cur_hint="${k8s_ns:-default}/$k8s_pod" ;;
+			persisted-uuid) cur_hint=$pin_hint ;;
+		esac
+		if [ -n "$pin_id" ] && { [ -z "$cur_hint" ] || [ "$cur_hint" = "$pin_hint" ]; }; then
+			id=$pin_id
+			source=$pin_src
+		else
+			resolve_fresh
+			if [ -n "$pin_id" ] && [ "$id" != "$pin_id" ]; then
+				previous_id=$pin_id
+			fi
+			write_pin "$id" "$source" "$hint"
+		fi
+	else
+		resolve_fresh
+		write_pin "$id" "$source" "$hint"
+	fi
 fi
-case "$id" in *:uuid:) echo "cannot persist fallback uuid in $state" >&2; exit 1 ;; esac
+
+case "$id" in *:uuid:) echo "cannot persist fallback uuid in $STATE" >&2; exit 1 ;; esac
+
+host_name=$(uname -n)
+host_arch=$(normalize_arch "$(uname -m)")
 
 emit asset.id "$id"
 emit asset.id_source "$source"
 emit asset.kind "$kind"
+emit asset.profile "system"
 emit asset.lifecycle "$lifecycle"
 emit asset.group "${SECMON_ASSET_GROUP:-}"
 emit asset.parent "${SECMON_PARENT_ID:-}"
-emit asset.hostname "$(uname -n)"
+emit asset.previous_id "$previous_id"
 
-emit id.machine_id "$machine_id"
-emit id.dmi_uuid "$dmi_uuid"
-emit id.dmi_vendor "$dmi_vendor"
-emit id.dmi_product "$dmi_product"
-emit id.container_id "$ctr_id"
-emit id.k8s_namespace "${k8s_ns:-}"
-emit id.k8s_pod "${k8s_pod:-}"
+emit host.name "$host_name"
+emit host.arch "$host_arch"
+
+if [ -n "$ctr_runtime" ]; then
+	# §4.2 / §4.4: container hints use host_dmi_uuid & image_machine_id.
+	emit id.host_dmi_uuid "$dmi_uuid"
+	emit id.image_machine_id "$machine_id"
+else
+	emit id.dmi_uuid "$dmi_uuid"
+	emit id.machine_id "$machine_id"
+fi
+emit id.dmi_uuid_invalid "$dmi_uuid_invalid"
 
 emit virt.type "$virt"
 emit container.runtime "$ctr_runtime"
-emit container.image "${SECMON_IMAGE:-}"
+emit container.id "$ctr_id"
+emit container.image.name "${SECMON_IMAGE:-}"
+emit container.image.digest "${SECMON_IMAGE_DIGEST:-}"
+emit k8s.namespace.name "$k8s_ns"
+emit k8s.pod.name "$k8s_pod"

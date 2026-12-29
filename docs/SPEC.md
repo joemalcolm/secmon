@@ -1708,16 +1708,16 @@ this spec, roughly in the order they should be fixed:
 | # | Area | v1 (implemented) | v2 (this spec) |
 |---|---|---|---|
 | 1 | Collector output | JSON Lines + `$SECMON_EMIT` + fail-closed parser + Linux & svc collectors implemented (`M0`–`M1`) | JSON Lines + emit helper; fail closed (§5) |
-| 2 | Collector failure | Agent-side fail-closed discard implemented (`M1`); server carry-forward pending (`M3`) | carried forward (§5.3, §6.5) |
+| 2 | Collector failure | Agent fail-closed discard (`M1`) + server carry-forward & `collector_removed` (`M3`) implemented | carried forward (§5.3, §6.5) |
 | 3 | Identity | DMI-first + pinning + container hint separation implemented for Linux (`M1`); FreeBSD/illumos pending (`M8`) | §4.2, §4.5 |
 | 4 | Key names | OTel + v2 keys implemented in agent/collectors (`M0`–`M1`); `log.dev_log` dropped | OTel names where meanings match; `log.dev_log` dropped (§8) |
 | 5 | Inventory | Sorted purl lists implemented for dpkg/rpm/apk + Go/npm/Composer lockfiles (`M1`) | purl list (§8.2) |
 | 6 | Auth & planes | Pinned Ed25519 mTLS (Mode 1), Mode 2 CA URI SAN/SPIFFE, enrolment/rotation tokens, 3-plane separation & `0600` Unix socket admin implemented (`M2`) | pinned keys + enrolment tokens; separate write/read/admin planes (§7) |
-| 7 | Reporter/subject | TOML policy + JSON Schema + `SIGHUP` reload + grants implemented (`M2`); ingest enforcement pending (`M3`) | grants, primary/observer (§6.2) |
-| 8 | Body | one flat `kv` map; `/v1/snapshot` | `kv` per collector with status; JCS-hashed lists; `/v2/snapshot` |
-| 9 | Events | own JSON shape; no `crit`; fixed severities; pull only | CloudEvents with conditions; TOML policy; HTTP NDJSON push (§12) |
+| 7 | Reporter/subject | TOML policy + JSON Schema + `SIGHUP` reload + grants & observer `ext.<alias>.` prefixing implemented (`M2`–`M3`) | grants, primary/observer (§6.2) |
+| 8 | Body | `/v2/snapshot` atomic ingest, per-reporter `409` list dedup, rate/concurrency gate (`429`), anti-evasion locks implemented (`M3`) | `kv` per collector with status; JCS-hashed lists; `/v2/snapshot` |
+| 9 | Events | CloudEvents 1.0 envelope, firing/resolved conditions, TOML severity policy & `subject_throttled` dampening implemented (`M3`); HTTP NDJSON push pending (`M7`) | CloudEvents with conditions; TOML policy; HTTP NDJSON push (§12) |
 | 10 | Canary | UDP syslog (direct DB write) and HTTP in | + TCP/TLS syslog (ring buffer), query-out adapters, `canary_max_age` (§10) |
-| 11 | Derived state & feeds | liveness and canary only | + TLS expiry, sync freshness, OS EOL lifecycle, normalized CVE/OSV matching (§9.3–§9.6, §11) |
+| 11 | Derived state & feeds | Liveness, TLS expiry, and sync freshness sweeps implemented (`M3`); canary (`M4`), OS EOL (`M5`), CVE/OSV (`M6`) pending | + TLS expiry, sync freshness, OS EOL lifecycle, normalized CVE/OSV matching (§9.3–§9.6, §11) |
 | 12 | Read API, exports, retention | basic HTML + `/v1/assets`, `/v1/events`; no GC | OpenAPI 3.1 Read API, `/v2/vulns`, SBOM export, MCP, list/event retention GC (§13, §14) |
 
 ## 19. Open questions

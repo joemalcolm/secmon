@@ -9,10 +9,12 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"time"
 
 	"github.com/joemalcolm/secmon/internal/auth"
+	"github.com/joemalcolm/secmon/internal/clock"
 	"github.com/joemalcolm/secmon/internal/policy"
 	"github.com/joemalcolm/secmon/internal/proto"
 	"github.com/joemalcolm/secmon/internal/store"
@@ -30,6 +32,69 @@ func ReadTokenFromContext(ctx context.Context) (store.ReadTokenRecord, bool) {
 
 // SnapshotHandlerFunc handles an authenticated, size-bounded v2 snapshot push.
 type SnapshotHandlerFunc func(w http.ResponseWriter, r *http.Request, reporterID string)
+
+// NewSnapshotIngestHandler returns a SnapshotHandlerFunc wired to store.IngestSnapshot
+// with per-reporter rate/concurrency gating (§6.5) and exact HTTP status codes.
+func NewSnapshotIngestHandler(
+	st *store.Store,
+	pol *policy.Manager,
+	clk clock.Clock,
+	gate *ReporterGate,
+	onAccepted func(res *store.IngestResult),
+) SnapshotHandlerFunc {
+	if clk == nil {
+		clk = clock.Real{}
+	}
+	if gate == nil {
+		gate = NewReporterGate(clk, 0, 0)
+	}
+	return func(w http.ResponseWriter, r *http.Request, reporterID string) {
+		release, ok := gate.Acquire(reporterID)
+		if !ok {
+			http.Error(w, "rate limit or concurrency limit exceeded", http.StatusTooManyRequests)
+			return
+		}
+		defer release()
+
+		snap, err := proto.DecodeSnapshot(r.Body)
+		if err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) || errors.Is(err, proto.ErrTooLarge) {
+				http.Error(w, "snapshot too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			http.Error(w, "invalid snapshot: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		remote := r.RemoteAddr
+		if h, _, err := net.SplitHostPort(remote); err == nil {
+			remote = h
+		}
+		res, err := st.IngestSnapshot(snap, reporterID, remote, pol.Current(), clk.Now())
+		if err != nil {
+			var missErr *store.MissingListsError
+			switch {
+			case errors.As(err, &missErr):
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string][]string{"missing_lists": missErr.Missing})
+			case errors.Is(err, store.ErrForbidden):
+				http.Error(w, "forbidden", http.StatusForbidden)
+			case errors.Is(err, store.ErrBadSnapshot):
+				http.Error(w, err.Error(), http.StatusBadRequest)
+			default:
+				http.Error(w, "ingest failed", http.StatusInternalServerError)
+			}
+			return
+		}
+
+		if onAccepted != nil {
+			onAccepted(res)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
 
 // NewHTTPServer builds an *http.Server with explicit security timeouts (§15).
 func NewHTTPServer(addr string, handler http.Handler, tlsCfg *tls.Config) *http.Server {

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/joemalcolm/secmon/internal/api"
 	"github.com/joemalcolm/secmon/internal/auth"
@@ -62,6 +63,7 @@ func runServer(args []string, stderr io.Writer) error {
 	tlsCertFile := fs.String("tls-cert", "", "server TLS certificate PEM for mTLS ingress")
 	tlsKeyFile := fs.String("tls-key", "", "server TLS private key PEM for mTLS ingress")
 	clientCAFile := fs.String("client-ca", "", "optional Mode 2 external CA PEM for client certificates")
+	sweepEvery := fs.Duration("sweep", 15*time.Second, "how often to evaluate derived state sweeps")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -99,8 +101,10 @@ func runServer(args []string, stderr io.Writer) error {
 
 	clk := clock.Real{}
 	au := auth.NewAuthenticator(st, clk, mode2)
+	gate := api.NewReporterGate(clk, 0, 0)
+	ingestHandler := api.NewSnapshotIngestHandler(st, polMgr, clk, gate, nil)
 
-	ingressSrv := api.NewHTTPServer(*ingressListen, api.NewIngressMux(au, nil), auth.IngressTLSConfig(srvCert))
+	ingressSrv := api.NewHTTPServer(*ingressListen, api.NewIngressMux(au, ingestHandler), auth.IngressTLSConfig(srvCert))
 	readSrv := api.NewHTTPServer(*readListen, api.NewReadMux(st, polMgr), nil)
 
 	adminLn, err := api.ListenAdminSocket(*adminSock)
@@ -109,6 +113,25 @@ func runServer(args []string, stderr io.Writer) error {
 	}
 	defer adminLn.Close()
 	adminSrv := api.NewHTTPServer("", api.NewAdminMux(st, polMgr, clk), nil)
+
+	stopSweep := make(chan struct{})
+	defer close(stopSweep)
+	if *sweepEvery > 0 {
+		go func() {
+			t := time.NewTicker(*sweepEvery)
+			defer t.Stop()
+			for {
+				select {
+				case <-stopSweep:
+					return
+				case <-t.C:
+					if err := st.Sweep(polMgr.Current(), clk.Now()); err != nil {
+						log.Printf("sweep: %v", err)
+					}
+				}
+			}
+		}()
+	}
 
 	errCh := make(chan error, 3)
 	go func() {

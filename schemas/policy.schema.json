@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://uraeus.com/schemas/secmon/policy.v2.schema.json",
+  "title": "secmon v2 Policy",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "severity": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["match", "severity"],
+        "properties": {
+          "match": { "$ref": "#/$defs/selector" },
+          "severity": { "enum": ["info", "warn", "crit", "suppress"] }
+        }
+      }
+    },
+    "thresholds": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["match"],
+        "properties": {
+          "match": { "$ref": "#/$defs/selector" },
+          "default_interval": { "$ref": "#/$defs/duration" },
+          "min_interval": { "$ref": "#/$defs/duration" },
+          "max_interval": { "$ref": "#/$defs/duration" },
+          "silent_after": { "type": "integer", "minimum": 1, "maximum": 100 },
+          "canary_grace": { "$ref": "#/$defs/duration" },
+          "tls_warn_days": { "type": "integer", "minimum": 1, "maximum": 3650 },
+          "os_eol_warn_days": { "type": "integer", "minimum": 1, "maximum": 3650 },
+          "sync_max_age": { "$ref": "#/$defs/duration" },
+          "cvss_warn": { "type": "number", "minimum": 0.0, "maximum": 10.0 },
+          "expected_syncs": {
+            "type": "array",
+            "items": { "type": "string", "pattern": "^[a-z0-9_-]+$" }
+          }
+        }
+      }
+    },
+    "quotas": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["match"],
+        "properties": {
+          "match": { "$ref": "#/$defs/selector" },
+          "max_interval": { "$ref": "#/$defs/duration" },
+          "max_events_per_hour": { "type": "integer", "minimum": 1, "maximum": 100000 },
+          "max_state_changes_per_hour": { "type": "integer", "minimum": 1, "maximum": 1000000 },
+          "allow_experimental_x": { "type": "boolean" }
+        }
+      }
+    },
+    "grants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["reporter", "subjects", "role"],
+        "properties": {
+          "reporter": { "type": "string", "minLength": 3, "maxLength": 256 },
+          "subjects": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1, "maxLength": 256 }
+          },
+          "role": { "enum": ["primary", "observer"] },
+          "alias": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$", "maxLength": 64 }
+        },
+        "allOf": [
+          {
+            "if": { "properties": { "role": { "const": "observer" } } },
+            "then": { "required": ["alias"] }
+          }
+        ]
+      }
+    },
+    "outputs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "type", "url"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+          "type": { "enum": ["http_ndjson"] },
+          "url": { "type": "string", "minLength": 8 },
+          "headers": {
+            "type": "object",
+            "additionalProperties": { "type": "string" }
+          },
+          "signing_secret_env": { "type": "string" },
+          "timestamp_field": { "type": "string" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "duration": {
+      "type": "string",
+      "pattern": "^[0-9]+(ns|us|µs|ms|s|m|h)$|^([0-9]+h)?([0-9]+m)?([0-9]+s)?$"
+    },
+    "selector": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "pattern": "^[a-z0-9_]+$" },
+        "asset": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "group": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "kind": { "enum": ["host", "vm", "container", "zone", "jail", "service"] },
+        "profile": { "enum": ["system", "service"] },
+        "source": { "type": "string", "pattern": "^[a-z0-9_-]+$" }
+      }
+    }
+  }
+}

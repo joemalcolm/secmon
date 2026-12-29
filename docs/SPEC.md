@@ -1712,8 +1712,8 @@ this spec, roughly in the order they should be fixed:
 | 3 | Identity | DMI-first + pinning + container hint separation implemented for Linux (`M1`); FreeBSD/illumos pending (`M8`) | §4.2, §4.5 |
 | 4 | Key names | OTel + v2 keys implemented in agent/collectors (`M0`–`M1`); `log.dev_log` dropped | OTel names where meanings match; `log.dev_log` dropped (§8) |
 | 5 | Inventory | Sorted purl lists implemented for dpkg/rpm/apk + Go/npm/Composer lockfiles (`M1`) | purl list (§8.2) |
-| 6 | Auth & planes | shared bearer token on writes; unauthenticated read UI/API on same listener | pinned keys + enrolment tokens; separate write/read/admin planes (§7) |
-| 7 | Reporter/subject | reporter is always the subject | grants, primary/observer (§6.2) |
+| 6 | Auth & planes | Pinned Ed25519 mTLS (Mode 1), Mode 2 CA URI SAN/SPIFFE, enrolment/rotation tokens, 3-plane separation & `0600` Unix socket admin implemented (`M2`) | pinned keys + enrolment tokens; separate write/read/admin planes (§7) |
+| 7 | Reporter/subject | TOML policy + JSON Schema + `SIGHUP` reload + grants implemented (`M2`); ingest enforcement pending (`M3`) | grants, primary/observer (§6.2) |
 | 8 | Body | one flat `kv` map; `/v1/snapshot` | `kv` per collector with status; JCS-hashed lists; `/v2/snapshot` |
 | 9 | Events | own JSON shape; no `crit`; fixed severities; pull only | CloudEvents with conditions; TOML policy; HTTP NDJSON push (§12) |
 | 10 | Canary | UDP syslog (direct DB write) and HTTP in | + TCP/TLS syslog (ring buffer), query-out adapters, `canary_max_age` (§10) |

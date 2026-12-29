@@ -1,23 +1,243 @@
-// secmon-server receives protocol v2 asset snapshots, maintains state history,
-// derives conditions and events, and serves the read API, exports, and MCP.
-//
-// Full server implementation lands in Milestones 2–7 (see docs/IMPLEMENTATION_PLAN.md).
+// secmon-server receives protocol v2 asset snapshots over direct mTLS
+// (-ingress-listen), serves read-only API/UI/MCP (-read-listen), and exposes
+// administrative mutations strictly via a local 0600 Unix domain socket
+// (`secmon-server admin ...`) (D32, §7.4–§7.5).
 package main
 
 import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"flag"
 	"fmt"
+	"io"
+	"log"
 	"os"
+	"os/signal"
+	"syscall"
 
-	_ "modernc.org/sqlite"
+	"github.com/joemalcolm/secmon/internal/api"
+	"github.com/joemalcolm/secmon/internal/auth"
+	"github.com/joemalcolm/secmon/internal/clock"
+	"github.com/joemalcolm/secmon/internal/policy"
+	"github.com/joemalcolm/secmon/internal/store"
 )
 
 const serverVersion = "0.2.0-dev"
 
 func main() {
-	if len(os.Args) >= 2 && os.Args[1] == "version" {
-		fmt.Println(serverVersion)
-		return
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(args []string, stdout, stderr io.Writer) int {
+	if len(args) >= 1 {
+		switch args[0] {
+		case "version":
+			fmt.Fprintln(stdout, serverVersion)
+			return 0
+		case "admin":
+			if err := runAdminCLI(args[1:], stdout, stderr); err != nil {
+				fmt.Fprintf(stderr, "secmon-server admin: %v\n", err)
+				return 1
+			}
+			return 0
+		}
 	}
-	fmt.Fprintf(os.Stderr, "secmon-server %s: server planes and storage scheduled for Milestone 2\n", serverVersion)
-	os.Exit(2)
+	if err := runServer(args, stderr); err != nil {
+		fmt.Fprintf(stderr, "secmon-server: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func runServer(args []string, stderr io.Writer) error {
+	fs := flag.NewFlagSet("secmon-server", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	ingressListen := fs.String("ingress-listen", ":8443", "mTLS write-only reporter ingress address")
+	readListen := fs.String("read-listen", "127.0.0.1:8080", "read-only API/UI/MCP listen address")
+	adminSock := fs.String("admin-sock", "/var/run/secmon/admin.sock", "local 0600 Unix domain socket for admin CLI")
+	dbPath := fs.String("db", "secmon.db", "SQLite database path")
+	policyPath := fs.String("policy", "", "TOML policy file path (reloaded on SIGHUP)")
+	tlsCertFile := fs.String("tls-cert", "", "server TLS certificate PEM for mTLS ingress")
+	tlsKeyFile := fs.String("tls-key", "", "server TLS private key PEM for mTLS ingress")
+	clientCAFile := fs.String("client-ca", "", "optional Mode 2 external CA PEM for client certificates")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *tlsCertFile == "" || *tlsKeyFile == "" {
+		return fmt.Errorf("-tls-cert and -tls-key are required for direct mTLS ingress (§7.4)")
+	}
+
+	srvCert, err := tls.LoadX509KeyPair(*tlsCertFile, *tlsKeyFile)
+	if err != nil {
+		return fmt.Errorf("load server TLS keypair: %w", err)
+	}
+	var mode2 *auth.Mode2Config
+	if *clientCAFile != "" {
+		pemData, err := os.ReadFile(*clientCAFile)
+		if err != nil {
+			return fmt.Errorf("read client-ca: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pemData) {
+			return fmt.Errorf("client-ca %s: no valid certificates", *clientCAFile)
+		}
+		mode2 = &auth.Mode2Config{ClientCAs: pool}
+	}
+
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+
+	polMgr, err := policy.NewManager(*policyPath)
+	if err != nil {
+		return fmt.Errorf("load policy: %w", err)
+	}
+
+	clk := clock.Real{}
+	au := auth.NewAuthenticator(st, clk, mode2)
+
+	ingressSrv := api.NewHTTPServer(*ingressListen, api.NewIngressMux(au, nil), auth.IngressTLSConfig(srvCert))
+	readSrv := api.NewHTTPServer(*readListen, api.NewReadMux(st, polMgr), nil)
+
+	adminLn, err := api.ListenAdminSocket(*adminSock)
+	if err != nil {
+		return fmt.Errorf("listen admin socket %s: %w", *adminSock, err)
+	}
+	defer adminLn.Close()
+	adminSrv := api.NewHTTPServer("", api.NewAdminMux(st, polMgr, clk), nil)
+
+	errCh := make(chan error, 3)
+	go func() {
+		log.Printf("reporter ingress (mTLS) listening on https://%s", *ingressListen)
+		errCh <- ingressSrv.ListenAndServeTLS("", "")
+	}()
+	go func() {
+		log.Printf("read & LLM plane listening on http://%s", *readListen)
+		errCh <- readSrv.ListenAndServe()
+	}()
+	go func() {
+		log.Printf("admin plane listening on unix://%s", *adminSock)
+		errCh <- adminSrv.Serve(adminLn)
+	}()
+
+	sigCh := make(chan os.Signal, 2)
+	signal.Notify(sigCh, syscall.SIGHUP, syscall.SIGINT, syscall.SIGTERM)
+	for {
+		select {
+		case sig := <-sigCh:
+			if sig == syscall.SIGHUP {
+				if err := polMgr.Reload(); err != nil {
+					log.Printf("SIGHUP policy reload failed (keeping previous policy): %v", err)
+				} else {
+					log.Printf("SIGHUP policy reloaded")
+				}
+				continue
+			}
+			_ = ingressSrv.Close()
+			_ = readSrv.Close()
+			_ = adminSrv.Close()
+			return nil
+		case err := <-errCh:
+			_ = ingressSrv.Close()
+			_ = readSrv.Close()
+			_ = adminSrv.Close()
+			return err
+		}
+	}
+}
+
+func runAdminCLI(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("admin", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	sock := fs.String("sock", "/var/run/secmon/admin.sock", "admin Unix socket path")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	rest := fs.Args()
+	if len(rest) == 0 {
+		return fmt.Errorf("usage: secmon-server admin [-sock path] <enrol-token|read-token|revoke-pin|reclassify|reload-policy> [flags]")
+	}
+	ctx := context.Background()
+	switch rest[0] {
+	case "enrol-token":
+		sfs := flag.NewFlagSet("enrol-token", flag.ContinueOnError)
+		sfs.SetOutput(stderr)
+		scope := sfs.String("scope", "", "asset.id exact or glob scope")
+		reenrol := sfs.Bool("reenrol", false, "allow re-enrolling an already pinned reporter")
+		kind := sfs.String("kind", "", "server-authoritative asset.kind")
+		profile := sfs.String("profile", "", "server-authoritative asset.profile")
+		lifecycle := sfs.String("lifecycle", "", "server-authoritative asset.lifecycle")
+		group := sfs.String("group", "", "server-authoritative asset.group")
+		tier := sfs.String("support-tier", "standard", "server-authoritative asset.support_tier")
+		maxUses := sfs.Int("max-uses", 1, "maximum enrolment uses")
+		maxActive := sfs.Int("max-active", 0, "maximum active subjects (for reusable tokens)")
+		ttl := sfs.Int64("ttl", 3600, "token TTL in seconds")
+		if err := sfs.Parse(rest[1:]); err != nil {
+			return err
+		}
+		var resp api.AdminTokenResp
+		if err := api.AdminCall(ctx, *sock, "/admin/enrol-token", api.AdminEnrolTokenReq{
+			ScopePattern: *scope,
+			IsReenrol:    *reenrol,
+			Attrs: store.ClassificationAttrs{
+				Kind: *kind, Profile: *profile, Lifecycle: *lifecycle, Group: *group, SupportTier: *tier,
+			},
+			MaxUses:           *maxUses,
+			MaxActiveSubjects: *maxActive,
+			TTLSeconds:        *ttl,
+		}, &resp); err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(resp)
+
+	case "read-token":
+		sfs := flag.NewFlagSet("read-token", flag.ContinueOnError)
+		sfs.SetOutput(stderr)
+		name := sfs.String("name", "", "token label")
+		group := sfs.String("group", "*", "group scope glob")
+		if err := sfs.Parse(rest[1:]); err != nil {
+			return err
+		}
+		var resp api.AdminTokenResp
+		if err := api.AdminCall(ctx, *sock, "/admin/read-token", api.AdminReadTokenReq{
+			Name:      *name,
+			GroupGlob: *group,
+		}, &resp); err != nil {
+			return err
+		}
+		return json.NewEncoder(stdout).Encode(resp)
+
+	case "revoke-pin":
+		if len(rest) != 2 {
+			return fmt.Errorf("usage: revoke-pin <reporter-id>")
+		}
+		return api.AdminCall(ctx, *sock, "/admin/revoke-pin", api.AdminRevokePinReq{Reporter: rest[1]}, nil)
+
+	case "reclassify":
+		sfs := flag.NewFlagSet("reclassify", flag.ContinueOnError)
+		sfs.SetOutput(stderr)
+		subject := sfs.String("subject", "", "subject asset.id")
+		kind := sfs.String("kind", "", "asset.kind")
+		profile := sfs.String("profile", "", "asset.profile")
+		lifecycle := sfs.String("lifecycle", "", "asset.lifecycle")
+		group := sfs.String("group", "", "asset.group")
+		tier := sfs.String("support-tier", "", "asset.support_tier")
+		if err := sfs.Parse(rest[1:]); err != nil {
+			return err
+		}
+		return api.AdminCall(ctx, *sock, "/admin/reclassify", api.AdminReclassifyReq{
+			Subject: *subject,
+			Attrs:   store.ClassificationAttrs{Kind: *kind, Profile: *profile, Lifecycle: *lifecycle, Group: *group, SupportTier: *tier},
+		}, nil)
+
+	case "reload-policy":
+		return api.AdminCall(ctx, *sock, "/admin/reload-policy", nil, nil)
+
+	default:
+		return fmt.Errorf("unknown admin command %q", rest[0])
+	}
 }

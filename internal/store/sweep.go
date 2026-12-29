@@ -33,18 +33,22 @@ func (s *Store) Sweep(pol *policy.Policy, now time.Time) error {
 
 	nowUnix := now.Unix()
 
-	rows, err := tx.Query(`SELECT id, kind, profile, lifecycle, group_name, support_tier FROM subjects WHERE archived_at IS NULL ORDER BY id`)
+	rows, err := tx.Query(`SELECT id, first_seen, kind, profile, lifecycle, group_name, support_tier FROM subjects WHERE archived_at IS NULL ORDER BY id`)
 	if err != nil {
 		return err
 	}
-	var subjects []policy.SubjectAttrs
+	type subItem struct {
+		attrs     policy.SubjectAttrs
+		firstSeen int64
+	}
+	var subjects []subItem
 	for rows.Next() {
-		var a policy.SubjectAttrs
-		if err := rows.Scan(&a.AssetID, &a.Kind, &a.Profile, &a.Lifecycle, &a.Group, &a.SupportTier); err != nil {
+		var it subItem
+		if err := rows.Scan(&it.attrs.AssetID, &it.firstSeen, &it.attrs.Kind, &it.attrs.Profile, &it.attrs.Lifecycle, &it.attrs.Group, &it.attrs.SupportTier); err != nil {
 			rows.Close()
 			return err
 		}
-		subjects = append(subjects, a)
+		subjects = append(subjects, it)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
@@ -53,7 +57,8 @@ func (s *Store) Sweep(pol *policy.Policy, now time.Time) error {
 
 	lookup := &txLookup{tx: tx}
 
-	for _, attrs := range subjects {
+	for _, item := range subjects {
+		attrs := item.attrs
 		th := pol.ThresholdsFor(attrs, "")
 		quotas := pol.QuotasFor(attrs)
 		effectiveMax := th.MaxInterval
@@ -77,13 +82,19 @@ func (s *Store) Sweep(pol *policy.Policy, now time.Time) error {
 		}
 		changes = append(changes, tlsChanges...)
 
-		// 3. Evaluate sync freshness (§9.4) only while subject liveness is alive.
+		// 3. Evaluate sync freshness (§9.4) and log canary (§9.2, §10) while subject is alive.
 		if primaryAlive {
 			syncChanges, err := sweepSyncFreshnessTx(tx, pol, attrs, nowUnix)
 			if err != nil {
 				return err
 			}
 			changes = append(changes, syncChanges...)
+
+			canaryChanges, err := sweepCanaryTx(tx, attrs, th, effectiveMax, item.firstSeen, nowUnix)
+			if err != nil {
+				return err
+			}
+			changes = append(changes, canaryChanges...)
 		}
 
 		if len(changes) == 0 {

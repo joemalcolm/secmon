@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/joemalcolm/secmon/internal/api"
 	"github.com/joemalcolm/secmon/internal/auth"
+	"github.com/joemalcolm/secmon/internal/canary"
 	"github.com/joemalcolm/secmon/internal/clock"
 	"github.com/joemalcolm/secmon/internal/policy"
 	"github.com/joemalcolm/secmon/internal/store"
@@ -63,6 +65,12 @@ func runServer(args []string, stderr io.Writer) error {
 	tlsCertFile := fs.String("tls-cert", "", "server TLS certificate PEM for mTLS ingress")
 	tlsKeyFile := fs.String("tls-key", "", "server TLS private key PEM for mTLS ingress")
 	clientCAFile := fs.String("client-ca", "", "optional Mode 2 external CA PEM for client certificates")
+	syslogUDP := fs.String("syslog-udp", "", "optional UDP syslog canary listener (e.g. 127.0.0.1:5514)")
+	syslogTCP := fs.String("syslog-tcp", "", "optional TCP syslog canary listener (RFC 6587)")
+	syslogTLS := fs.String("syslog-tls", "", "optional TLS syslog canary listener (RFC 5425)")
+	axiomDataset := fs.String("axiom-dataset", "", "optional Axiom dataset for query-out canary polling")
+	axiomBaseURL := fs.String("axiom-url", "", "optional Axiom API base URL")
+	axiomPoll := fs.Duration("axiom-poll", time.Minute, "Axiom query-out canary poll interval")
 	sweepEvery := fs.Duration("sweep", 15*time.Second, "how often to evaluate derived state sweeps")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -100,11 +108,16 @@ func runServer(args []string, stderr io.Writer) error {
 	}
 
 	clk := clock.Real{}
+	earlyRing := canary.NewEarlyRing(clk, canary.DefaultRingSize, canary.DefaultRingTTL)
+	st.SetEarlyCanaryLookup(earlyRing)
+	canaryRec := canary.NewReceiver(st, earlyRing, clk)
+	syslogSrv := canary.NewSyslogServer(canaryRec, clk)
+
 	au := auth.NewAuthenticator(st, clk, mode2)
 	gate := api.NewReporterGate(clk, 0, 0)
 	ingestHandler := api.NewSnapshotIngestHandler(st, polMgr, clk, gate, nil)
 
-	ingressSrv := api.NewHTTPServer(*ingressListen, api.NewIngressMux(au, ingestHandler), auth.IngressTLSConfig(srvCert))
+	ingressSrv := api.NewHTTPServer(*ingressListen, api.NewIngressMux(au, ingestHandler, canaryRec), auth.IngressTLSConfig(srvCert))
 	readSrv := api.NewHTTPServer(*readListen, api.NewReadMux(st, polMgr), nil)
 
 	adminLn, err := api.ListenAdminSocket(*adminSock)
@@ -113,6 +126,71 @@ func runServer(args []string, stderr io.Writer) error {
 	}
 	defer adminLn.Close()
 	adminSrv := api.NewHTTPServer("", api.NewAdminMux(st, polMgr, clk), nil)
+
+	bgCtx, bgCancel := context.WithCancel(context.Background())
+	defer bgCancel()
+
+	if *syslogUDP != "" {
+		pc, err := net.ListenPacket("udp", *syslogUDP)
+		if err != nil {
+			return fmt.Errorf("listen syslog-udp %s: %w", *syslogUDP, err)
+		}
+		defer pc.Close()
+		go func() {
+			log.Printf("syslog canary (UDP) listening on udp://%s", *syslogUDP)
+			if err := syslogSrv.ServeUDP(pc); err != nil {
+				log.Printf("syslog-udp: %v", err)
+			}
+		}()
+	}
+	if *syslogTCP != "" {
+		ln, err := net.Listen("tcp", *syslogTCP)
+		if err != nil {
+			return fmt.Errorf("listen syslog-tcp %s: %w", *syslogTCP, err)
+		}
+		defer ln.Close()
+		go func() {
+			log.Printf("syslog canary (TCP RFC 6587) listening on tcp://%s", *syslogTCP)
+			if err := syslogSrv.ServeTCP(bgCtx, ln, "syslog-tcp"); err != nil {
+				log.Printf("syslog-tcp: %v", err)
+			}
+		}()
+	}
+	if *syslogTLS != "" {
+		ln, err := net.Listen("tcp", *syslogTLS)
+		if err != nil {
+			return fmt.Errorf("listen syslog-tls %s: %w", *syslogTLS, err)
+		}
+		defer ln.Close()
+		go func() {
+			log.Printf("syslog canary (TLS RFC 5425) listening on tls://%s", *syslogTLS)
+			tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{srvCert}}
+			if err := syslogSrv.ServeTLS(bgCtx, ln, tlsCfg); err != nil {
+				log.Printf("syslog-tls: %v", err)
+			}
+		}()
+	}
+	if *axiomDataset != "" {
+		adapter, err := canary.NewAxiomAdapter(*axiomBaseURL, *axiomDataset, os.Getenv("SECMON_AXIOM_TOKEN"))
+		if err != nil {
+			return fmt.Errorf("axiom adapter: %w", err)
+		}
+		poller := &canary.Poller{Adapter: adapter, Receiver: canaryRec, Clock: clk, Lookback: 10 * time.Minute}
+		go func() {
+			t := time.NewTicker(*axiomPoll)
+			defer t.Stop()
+			for {
+				select {
+				case <-bgCtx.Done():
+					return
+				case <-t.C:
+					if _, err := poller.PollOnce(bgCtx); err != nil {
+						log.Printf("axiom canary poll: %v", err)
+					}
+				}
+			}
+		}()
+	}
 
 	stopSweep := make(chan struct{})
 	defer close(stopSweep)

@@ -376,8 +376,16 @@ func (s *Store) IngestSnapshot(
 					return nil, err
 				}
 				if !isObserver && rawKey == "log.canary.nonce" && len(val) == 32 {
-					if _, err := tx.Exec(`INSERT INTO canaries(nonce, subject, sent_at) VALUES(?, ?, ?)
-						ON CONFLICT(nonce) DO NOTHING`, val, subject, nowUnix); err != nil {
+					var earlyRec sql.NullInt64
+					earlyVia := ""
+					if s.earlyCanary != nil {
+						if recTS, via, ok := s.earlyCanary.Consume(val, now); ok {
+							earlyRec = sql.NullInt64{Int64: recTS, Valid: true}
+							earlyVia = via
+						}
+					}
+					if _, err := tx.Exec(`INSERT INTO canaries(nonce, subject, sent_at, received_at, via) VALUES(?, ?, ?, ?, ?)
+						ON CONFLICT(nonce) DO NOTHING`, val, subject, nowUnix, earlyRec, earlyVia); err != nil {
 						return nil, err
 					}
 				}

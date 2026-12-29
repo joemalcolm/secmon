@@ -1716,8 +1716,8 @@ this spec, roughly in the order they should be fixed:
 | 7 | Reporter/subject | TOML policy + JSON Schema + `SIGHUP` reload + grants & observer `ext.<alias>.` prefixing implemented (`M2`–`M3`) | grants, primary/observer (§6.2) |
 | 8 | Body | `/v2/snapshot` atomic ingest, per-reporter `409` list dedup, rate/concurrency gate (`429`), anti-evasion locks implemented (`M3`) | `kv` per collector with status; JCS-hashed lists; `/v2/snapshot` |
 | 9 | Events | CloudEvents 1.0 envelope, firing/resolved conditions, TOML severity policy & `subject_throttled` dampening implemented (`M3`); HTTP NDJSON push pending (`M7`) | CloudEvents with conditions; TOML policy; HTTP NDJSON push (§12) |
-| 10 | Canary | UDP syslog (direct DB write) and HTTP in | + TCP/TLS syslog (ring buffer), query-out adapters, `canary_max_age` (§10) |
-| 11 | Derived state & feeds | Liveness, TLS expiry, and sync freshness sweeps implemented (`M3`); canary (`M4`), OS EOL (`M5`), CVE/OSV (`M6`) pending | + TLS expiry, sync freshness, OS EOL lifecycle, normalized CVE/OSV matching (§9.3–§9.6, §11) |
+| 10 | Canary | Hardened UDP/TCP (RFC 6587)/TLS (RFC 5425) syslog with bounded in-memory ring buffer, Axiom APL query-out adapter, `POST /v2/canary`, and `canary_max_age` sweep implemented (`M4`) | + TCP/TLS syslog (ring buffer), query-out adapters, `canary_max_age` (§10) |
+| 11 | Derived state & feeds | Liveness, TLS expiry, sync freshness, and log canary sweeps implemented (`M3`–`M4`); OS EOL (`M5`), CVE/OSV (`M6`) pending | + TLS expiry, sync freshness, OS EOL lifecycle, normalized CVE/OSV matching (§9.3–§9.6, §11) |
 | 12 | Read API, exports, retention | basic HTML + `/v1/assets`, `/v1/events`; no GC | OpenAPI 3.1 Read API, `/v2/vulns`, SBOM export, MCP, list/event retention GC (§13, §14) |
 
 ## 19. Open questions

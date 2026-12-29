@@ -215,8 +215,9 @@ CREATE TABLE IF NOT EXISTS read_tokens(
 
 // Store wraps the SQLite database with serialized write locking.
 type Store struct {
-	db *sql.DB
-	mu sync.Mutex
+	db          *sql.DB
+	mu          sync.Mutex
+	earlyCanary EarlyCanaryLookup
 }
 
 // Open opens (or creates) a SQLite database in WAL mode and applies the v2 schema.

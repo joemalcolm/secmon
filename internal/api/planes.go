@@ -9,11 +9,14 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/joemalcolm/secmon/internal/auth"
+	"github.com/joemalcolm/secmon/internal/canary"
 	"github.com/joemalcolm/secmon/internal/clock"
 	"github.com/joemalcolm/secmon/internal/policy"
 	"github.com/joemalcolm/secmon/internal/proto"
@@ -111,11 +114,54 @@ func NewHTTPServer(addr string, handler http.Handler, tlsCfg *tls.Config) *http.
 }
 
 // NewIngressMux returns the write-only reporter ingress router (§7.5).
-// It exposes ONLY POST /v2/enrol, POST /v2/rotate, and POST /v2/snapshot.
-func NewIngressMux(au *auth.Authenticator, onSnapshot SnapshotHandlerFunc) http.Handler {
+// It exposes ONLY POST /v2/enrol, POST /v2/rotate, POST /v2/snapshot,
+// and optional authenticated POST /v2/canary (§10).
+func NewIngressMux(au *auth.Authenticator, onSnapshot SnapshotHandlerFunc, canaryRec ...*canary.Receiver) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v2/enrol", au.EnrolHandler)
 	mux.HandleFunc("POST /v2/rotate", au.RotateHandler)
+	if len(canaryRec) > 0 && canaryRec[0] != nil {
+		rec := canaryRec[0]
+		mux.HandleFunc("POST /v2/canary", func(w http.ResponseWriter, r *http.Request) {
+			reporter, _, err := au.AuthenticateReporter(r)
+			if err != nil {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			raw, err := io.ReadAll(io.LimitReader(r.Body, 4096+1))
+			if err != nil {
+				http.Error(w, "bad body", http.StatusBadRequest)
+				return
+			}
+			if len(raw) > 4096 {
+				http.Error(w, "canary body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			if err := proto.ValidateIJSON(raw, 4); err != nil {
+				http.Error(w, "invalid JSON", http.StatusBadRequest)
+				return
+			}
+			var req struct {
+				Nonce string `json:"nonce"`
+				Via   string `json:"via"`
+			}
+			dec := json.NewDecoder(strings.NewReader(string(raw)))
+			dec.DisallowUnknownFields()
+			if err := dec.Decode(&req); err != nil || !canary.ValidNonce(req.Nonce) {
+				http.Error(w, `want {"nonce":"<32 lowercase hex>"}`, http.StatusBadRequest)
+				return
+			}
+			via := req.Via
+			if via == "" {
+				via = "http:" + reporter
+			}
+			if err := rec.Observe(req.Nonce, via); err != nil {
+				http.Error(w, "canary record failed", http.StatusInternalServerError)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		})
+	}
 	mux.HandleFunc("POST /v2/snapshot", func(w http.ResponseWriter, r *http.Request) {
 		reporter, _, err := au.AuthenticateReporter(r)
 		if err != nil {

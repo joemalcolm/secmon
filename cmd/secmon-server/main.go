@@ -26,6 +26,7 @@ import (
 	"github.com/joemalcolm/secmon/internal/eol"
 	"github.com/joemalcolm/secmon/internal/policy"
 	"github.com/joemalcolm/secmon/internal/store"
+	"github.com/joemalcolm/secmon/internal/vuln"
 )
 
 const serverVersion = "0.2.0-dev"
@@ -118,7 +119,16 @@ func runServer(args []string, stderr io.Writer) error {
 
 	au := auth.NewAuthenticator(st, clk, mode2)
 	gate := api.NewReporterGate(clk, 0, 0)
-	ingestHandler := api.NewSnapshotIngestHandler(st, polMgr, clk, gate, nil)
+	advDB := vuln.NewAdvisoryDB()
+	vulnEng := &vuln.Engine{Store: st, DB: advDB, Policy: polMgr, Clock: clk}
+	vulnPool := vuln.NewPool(vulnEng, 4, 256, 10*time.Second)
+	defer vulnPool.Close()
+
+	ingestHandler := api.NewSnapshotIngestHandler(st, polMgr, clk, gate, func(res *store.IngestResult) {
+		if res != nil && res.InventoryChanged {
+			vulnPool.Enqueue(res.Subject, "package_change")
+		}
+	})
 
 	ingressSrv := api.NewHTTPServer(*ingressListen, api.NewIngressMux(au, ingestHandler, canaryRec), auth.IngressTLSConfig(srvCert))
 	readSrv := api.NewHTTPServer(*readListen, api.NewReadMux(st, polMgr), nil)

@@ -52,6 +52,15 @@ type AdminReclassifyReq struct {
 	Attrs   store.ClassificationAttrs `json:"attrs"`
 }
 
+// AdminTriageReq attaches an OpenVEX-aligned triage annotation to a finding (§11).
+type AdminTriageReq struct {
+	Subject       string `json:"subject"`
+	VulnID        string `json:"vuln_id"`
+	Status        string `json:"status"` // not_affected | accepted | mitigated
+	Justification string `json:"justification"`
+	ExpiresAt     *int64 `json:"expires_at,omitempty"`
+}
+
 // NewAdminMux returns the Admin plane router mounted strictly on a local 0600
 // Unix domain socket (D32, §7.5).
 func NewAdminMux(st *store.Store, pol *policy.Manager, clk clock.Clock) http.Handler {
@@ -159,6 +168,19 @@ func NewAdminMux(st *store.Store, pol *policy.Manager, clk clock.Clock) http.Han
 	mux.HandleFunc("POST /admin/reload-policy", func(w http.ResponseWriter, r *http.Request) {
 		if err := pol.Reload(); err != nil {
 			http.Error(w, "policy reload failed: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	mux.HandleFunc("POST /admin/triage", func(w http.ResponseWriter, r *http.Request) {
+		var req AdminTriageReq
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req); err != nil || req.Subject == "" || req.VulnID == "" {
+			http.Error(w, "subject, vuln_id, and status required", http.StatusBadRequest)
+			return
+		}
+		if err := st.SetVulnTriage(req.Subject, req.VulnID, req.Status, req.Justification, req.ExpiresAt, clk.Now().Unix()); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

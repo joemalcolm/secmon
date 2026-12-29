@@ -1,0 +1,155 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "secmon Read API",
+    "version": "2.0.0",
+    "description": "Read-only fleet state, condition, OS EOL lifecycle, vulnerability/CVE, SBOM, and CloudEvents API (SPEC §14.1)."
+  },
+  "security": [{ "bearerAuth": [] }],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/v2/summary": {
+      "get": {
+        "operationId": "getSummary",
+        "summary": "Fleet overview counts (assets, conditions, CVEs, OS EOL)",
+        "responses": { "200": { "description": "Fleet summary JSON" } }
+      }
+    },
+    "/v2/conditions": {
+      "get": {
+        "operationId": "listConditions",
+        "summary": "Currently firing conditions across the fleet",
+        "parameters": [
+          { "name": "asset", "in": "query", "schema": { "type": "string" } },
+          { "name": "severity", "in": "query", "schema": { "type": "string", "enum": ["info", "warn", "crit"] } },
+          { "name": "type", "in": "query", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 1000 } }
+        ],
+        "responses": { "200": { "description": "Firing conditions array" } }
+      }
+    },
+    "/v2/assets": {
+      "get": {
+        "operationId": "listAssets",
+        "summary": "Managed assets with current state and OS EOL status",
+        "parameters": [
+          { "name": "group", "in": "query", "schema": { "type": "string" } },
+          { "name": "kind", "in": "query", "schema": { "type": "string" } },
+          { "name": "profile", "in": "query", "schema": { "type": "string", "enum": ["system", "service"] } },
+          { "name": "liveness", "in": "query", "schema": { "type": "string", "enum": ["alive", "silent", "gone"] } },
+          { "name": "os_support_status", "in": "query", "schema": { "type": "string", "enum": ["supported", "eol_soon", "eol", "unknown"] } },
+          { "name": "has_kev", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["json", "csv"] } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 1000 } }
+        ],
+        "responses": { "200": { "description": "Assets JSON array or CSV export" } }
+      }
+    },
+    "/v2/assets/{id}": {
+      "get": {
+        "operationId": "getAsset",
+        "summary": "Single asset metadata, current state, active conditions, and optional history",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "history", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "from", "in": "query", "schema": { "type": "integer" } },
+          { "name": "to", "in": "query", "schema": { "type": "integer" } }
+        ],
+        "responses": {
+          "200": { "description": "Asset detail JSON" },
+          "404": { "description": "Asset not found or outside token scope" }
+        }
+      }
+    },
+    "/v2/assets/{id}/sbom": {
+      "get": {
+        "operationId": "exportAssetSBOM",
+        "summary": "Export CycloneDX or SPDX SBOM from pkg.inventory and app.deps",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["cyclonedx", "spdx"], "default": "cyclonedx" } }
+        ],
+        "responses": {
+          "200": { "description": "CycloneDX 1.5 or SPDX 2.3 JSON document" },
+          "404": { "description": "Asset not found or outside token scope" }
+        }
+      }
+    },
+    "/v2/events": {
+      "get": {
+        "operationId": "listEvents",
+        "summary": "CloudEvents 1.0 batch of state-change events",
+        "parameters": [
+          { "name": "since", "in": "query", "schema": { "type": "integer" } },
+          { "name": "asset", "in": "query", "schema": { "type": "string" } },
+          { "name": "group", "in": "query", "schema": { "type": "string" } },
+          { "name": "type", "in": "query", "schema": { "type": "string" } },
+          { "name": "severity", "in": "query", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 1000 } }
+        ],
+        "responses": { "200": { "description": "application/cloudevents-batch+json" } }
+      }
+    },
+    "/v2/vulns": {
+      "get": {
+        "operationId": "queryVulns",
+        "summary": "Active vulnerability findings and deduplicated CVE sets per asset or per CVE",
+        "parameters": [
+          { "name": "asset", "in": "query", "schema": { "type": "string" } },
+          { "name": "group", "in": "query", "schema": { "type": "string" } },
+          { "name": "cve", "in": "query", "schema": { "type": "string" } },
+          { "name": "osv_id", "in": "query", "schema": { "type": "string" } },
+          { "name": "purl", "in": "query", "schema": { "type": "string" } },
+          { "name": "severity", "in": "query", "schema": { "type": "string", "enum": ["info", "warn", "crit"] } },
+          { "name": "kev", "in": "query", "schema": { "type": "boolean" } },
+          { "name": "triage", "in": "query", "schema": { "type": "string", "enum": ["open", "all"] } },
+          { "name": "group_by", "in": "query", "schema": { "type": "string", "enum": ["asset", "cve"] } },
+          { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["json", "csv"] } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 1000 } }
+        ],
+        "responses": { "200": { "description": "Findings & deduplicated CVE JSON or CSV" } }
+      }
+    },
+    "/v2/diff": {
+      "get": {
+        "operationId": "diffState",
+        "summary": "Compare state between two timestamps for one asset or between two assets",
+        "parameters": [
+          { "name": "asset", "in": "query", "schema": { "type": "string" } },
+          { "name": "from", "in": "query", "schema": { "type": "integer" } },
+          { "name": "to", "in": "query", "schema": { "type": "integer" } },
+          { "name": "a", "in": "query", "schema": { "type": "string" } },
+          { "name": "b", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": { "200": { "description": "Diff entries JSON" } }
+      }
+    },
+    "/v2/lists/{sha256}": {
+      "get": {
+        "operationId": "getList",
+        "summary": "Retrieve a stored list body referenced within token scope",
+        "parameters": [
+          { "name": "sha256", "in": "path", "required": true, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": { "description": "JSON array of strings" },
+          "404": { "description": "List not found or outside token scope" }
+        }
+      }
+    },
+    "/v2/openapi.json": {
+      "get": {
+        "operationId": "getOpenAPI",
+        "summary": "OpenAPI 3.1 schema document",
+        "responses": { "200": { "description": "OpenAPI 3.1 JSON" } }
+      }
+    }
+  }
+}

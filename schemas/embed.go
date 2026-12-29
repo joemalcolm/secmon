@@ -8,3 +8,8 @@ import _ "embed"
 //
 //go:embed policy.schema.json
 var PolicySchemaJSON []byte
+
+// OpenAPIJSON is the OpenAPI 3.1 document for the secmon Read API (§14.1).
+//
+//go:embed openapi.json
+var OpenAPIJSON []byte

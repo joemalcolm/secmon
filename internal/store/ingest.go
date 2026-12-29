@@ -327,13 +327,17 @@ func (s *Store) IngestSnapshot(
 			// Type check registered keys (§5.5).
 			if err := registry.ValidateValue(fullKey, val, now, registry.DefaultMaxClockSkew); err != nil {
 				emittedKeys[fullKey] = true
+				evVal := val
+				if rawKey == "log.canary.nonce" {
+					evVal = "[redacted]"
+				}
 				directEvents = append(directEvents, rules.Event{
 					Subject:  subject,
 					Reporter: reporterID,
 					Type:     "value_invalid",
 					Severity: "warn",
 					Detail:   rules.SanitizeDetail(err.Error()),
-					Change:   &rules.ChangeData{Key: fullKey, New: val},
+					Change:   &rules.ChangeData{Key: fullKey, New: evVal},
 				})
 				continue
 			}

@@ -24,6 +24,8 @@ import (
 	"github.com/joemalcolm/secmon/internal/canary"
 	"github.com/joemalcolm/secmon/internal/clock"
 	"github.com/joemalcolm/secmon/internal/eol"
+	"github.com/joemalcolm/secmon/internal/mcp"
+	"github.com/joemalcolm/secmon/internal/output"
 	"github.com/joemalcolm/secmon/internal/policy"
 	"github.com/joemalcolm/secmon/internal/store"
 	"github.com/joemalcolm/secmon/internal/vuln"
@@ -44,6 +46,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		case "admin":
 			if err := runAdminCLI(args[1:], stdout, stderr); err != nil {
 				fmt.Fprintf(stderr, "secmon-server admin: %v\n", err)
+				return 1
+			}
+			return 0
+		case "mcp":
+			if err := runMCPStdio(args[1:], os.Stdin, stdout, stderr); err != nil {
+				fmt.Fprintf(stderr, "secmon-server mcp: %v\n", err)
 				return 1
 			}
 			return 0
@@ -75,6 +83,7 @@ func runServer(args []string, stderr io.Writer) error {
 	axiomPoll := fs.Duration("axiom-poll", time.Minute, "Axiom query-out canary poll interval")
 	eolSync := fs.Duration("eol-sync", 0, "optional endoflife.date OS lifecycle sync interval (e.g. 24h)")
 	eolBaseURL := fs.String("eol-url", eol.DefaultBaseURL, "OS lifecycle feed base URL")
+	sourceURL := fs.String("source-url", "https://secmon.local", "CloudEvents source URI for events and outputs")
 	sweepEvery := fs.Duration("sweep", 15*time.Second, "how often to evaluate derived state sweeps")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -131,7 +140,7 @@ func runServer(args []string, stderr io.Writer) error {
 	})
 
 	ingressSrv := api.NewHTTPServer(*ingressListen, api.NewIngressMux(au, ingestHandler, canaryRec), auth.IngressTLSConfig(srvCert))
-	readSrv := api.NewHTTPServer(*readListen, api.NewReadMux(st, polMgr), nil)
+	readSrv := api.NewHTTPServer(*readListen, api.NewReadMux(st, polMgr, api.WithReadClock(clk), api.WithEventSourceURL(*sourceURL)), nil)
 
 	adminLn, err := api.ListenAdminSocket(*adminSock)
 	if err != nil {
@@ -225,6 +234,19 @@ func runServer(args []string, stderr io.Writer) error {
 				}
 			}
 		}()
+	}
+
+	for _, outCfg := range polMgr.Current().Outputs {
+		if outCfg.Type != "http_ndjson" || outCfg.URL == "" {
+			continue
+		}
+		pusher := output.NewPusher(st, outCfg, *sourceURL, clk)
+		go func(name string, p *output.Pusher) {
+			log.Printf("output pusher %q started -> %s", name, p.Config.URL)
+			if err := p.Run(bgCtx, 2*time.Second); err != nil && bgCtx.Err() == nil {
+				log.Printf("output pusher %q stopped: %v", name, err)
+			}
+		}(outCfg.Name, pusher)
 	}
 
 	stopSweep := make(chan struct{})
@@ -376,4 +398,21 @@ func runAdminCLI(args []string, stdout, stderr io.Writer) error {
 	default:
 		return fmt.Errorf("unknown admin command %q", rest[0])
 	}
+}
+
+func runMCPStdio(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dbPath := fs.String("db", "secmon.db", "SQLite database path")
+	groupScope := fs.String("group", "*", "group scope glob for read-only MCP queries")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	srv := mcp.NewServer(st, clock.Real{})
+	return srv.ServeStdio(context.Background(), *groupScope, stdin, stdout)
 }

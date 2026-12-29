@@ -433,9 +433,13 @@ func (s *Store) EnrolReporter(tokenHash, assetID, spki, remoteAddr string, now i
 		return false, err
 	}
 
-	evType, sev, detail := "reporter_enrolled", "info", "enrolled SPKI "+spki[:12]
+	spkiPrefix := spki
+	if len(spkiPrefix) > 12 {
+		spkiPrefix = spkiPrefix[:12]
+	}
+	evType, sev, detail := "reporter_enrolled", "info", "enrolled SPKI "+spkiPrefix
 	if alreadyPinned {
-		evType, sev, detail = "reporter_reenrolled", "warn", "re-enrolled SPKI "+spki[:12]
+		evType, sev, detail = "reporter_reenrolled", "warn", "re-enrolled SPKI "+spkiPrefix
 		isReenrol = true
 	}
 	changeJSON, _ := json.Marshal(map[string]string{"key": "pin", "old": existingSPKI, "new": spki})

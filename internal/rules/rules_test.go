@@ -152,3 +152,125 @@ func TestRules_CatalogueAndObserverPrefix(t *testing.T) {
 		t.Fatal("expected event to be suppressed by policy")
 	}
 }
+
+func TestRules_AllRemainingBranches(t *testing.T) {
+	ctx := &fakeLookup{
+		kind: "vm",
+		cur:  map[string]string{"srv.os.eol_date": "2027-06-30"},
+	}
+
+	// Reboot required firing + resolved.
+	evs := Evaluate(ctx, Change{Subject: "vm:1", Reporter: "vm:1", Key: "pkg.reboot_required", New: "yes"})
+	if len(evs) != 1 || evs[0].Type != "reboot_required" || evs[0].Condition.State != "firing" {
+		t.Fatalf("reboot_required firing = %+v", evs)
+	}
+	evs = Evaluate(ctx, Change{Subject: "vm:1", Reporter: "vm:1", Key: "pkg.reboot_required", Old: "yes", New: "no", Existed: true})
+	if len(evs) != 1 || evs[0].Condition.State != "resolved" {
+		t.Fatalf("reboot_required resolved = %+v", evs)
+	}
+
+	// Logging changed: info vs warn (none/stopped/removed).
+	evs = Evaluate(ctx, Change{Subject: "vm:1", Reporter: "vm:1", Key: "log.syslog", Old: "rsyslogd", New: "syslog-ng", Existed: true})
+	if len(evs) != 1 || evs[0].Severity != "info" {
+		t.Fatalf("logging info = %+v", evs)
+	}
+	for _, tc := range []Change{
+		{Subject: "vm:1", Reporter: "vm:1", Key: "log.syslog", Old: "rsyslogd", New: "none", Existed: true},
+		{Subject: "vm:1", Reporter: "vm:1", Key: "log.auditd", Old: "running", New: "stopped", Existed: true},
+		{Subject: "vm:1", Reporter: "vm:1", Key: "log.forwarder", Old: "vector", Existed: true, Removed: true},
+	} {
+		evs = Evaluate(ctx, tc)
+		if len(evs) != 1 || evs[0].Type != "logging_changed" || evs[0].Severity != "warn" {
+			t.Fatalf("logging warn (%+v) = %+v", tc, evs)
+		}
+	}
+
+	// Collector failed / recovered.
+	evs = Evaluate(ctx, Change{Subject: "vm:1", Reporter: "vm:1", Key: "agent.collector.20-os", Old: "ok", New: "error", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "collector_failed" || evs[0].Condition.State != "firing" {
+		t.Fatalf("collector_failed = %+v", evs)
+	}
+	evs = Evaluate(ctx, Change{Subject: "vm:1", Reporter: "vm:1", Key: "agent.collector.20-os", Old: "error", New: "ok", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "collector_recovered" || evs[0].Condition.State != "resolved" {
+		t.Fatalf("collector_recovered = %+v", evs)
+	}
+
+	// Liveness (primary & observer): silent, gone, returned.
+	evs = Evaluate(ctx, Change{Subject: "vm:1", Reporter: "server", Key: "srv.liveness", Old: "alive", New: "silent", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "asset_silent" || evs[0].Condition.State != "firing" {
+		t.Fatalf("asset_silent = %+v", evs)
+	}
+	evs = Evaluate(ctx, Change{Subject: "vm:1", Reporter: "server", Key: "srv.liveness", Old: "silent", New: "alive", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "asset_returned" || evs[0].Condition.State != "resolved" {
+		t.Fatalf("asset_returned = %+v", evs)
+	}
+	evs = Evaluate(ctx, Change{Subject: "svc:1", Reporter: "server", Key: "srv.ext.eu1.liveness", Old: "alive", New: "gone", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "asset_gone" {
+		t.Fatalf("observer asset_gone = %+v", evs)
+	}
+
+	// Canary missing (none) + recovered.
+	evs = Evaluate(ctx, Change{Subject: "vm:1", Reporter: "server", Key: "srv.canary", Old: "ok", New: "missing", Existed: true})
+	if len(evs) != 1 || !strings.Contains(evs[0].Detail, "last seen: none") {
+		t.Fatalf("canary_missing none = %+v", evs)
+	}
+	evs = Evaluate(ctx, Change{Subject: "vm:1", Reporter: "server", Key: "srv.canary", Old: "missing", New: "ok", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "canary_recovered" || evs[0].Condition.State != "resolved" {
+		t.Fatalf("canary_recovered = %+v", evs)
+	}
+
+	// TLS expiry: soon -> expired -> ok resolved.
+	evs = Evaluate(ctx, Change{Subject: "svc:1", Reporter: "server", Key: "srv.tls.expiry", Old: "ok", New: "soon", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "tls_cert_expiring" || evs[0].Condition.State != "firing" {
+		t.Fatalf("tls_cert_expiring = %+v", evs)
+	}
+	evs = Evaluate(ctx, Change{Subject: "svc:1", Reporter: "server", Key: "srv.tls.expiry", Old: "soon", New: "expired", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "tls_cert_expired" || evs[0].Severity != "crit" {
+		t.Fatalf("tls_cert_expired = %+v", evs)
+	}
+	evs = Evaluate(ctx, Change{Subject: "svc:1", Reporter: "server", Key: "srv.tls.expiry", Old: "expired", New: "ok", Existed: true})
+	if len(evs) != 1 || evs[0].Condition.State != "resolved" {
+		t.Fatalf("tls resolved = %+v", evs)
+	}
+
+	// Sync status failed/recovered & freshness stale/fresh.
+	evs = Evaluate(ctx, Change{Subject: "svc:1", Reporter: "h:1", Key: "sync.nvd.status", Old: "ok", New: "error", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "sync_failed" || evs[0].Condition.State != "firing" {
+		t.Fatalf("sync_failed = %+v", evs)
+	}
+	evs = Evaluate(ctx, Change{Subject: "svc:1", Reporter: "h:1", Key: "sync.nvd.status", Old: "error", New: "ok", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "sync_recovered" || evs[0].Condition.State != "resolved" {
+		t.Fatalf("sync_recovered = %+v", evs)
+	}
+	evs = Evaluate(ctx, Change{Subject: "svc:1", Reporter: "server", Key: "srv.sync.nvd.freshness", Old: "ok", New: "stale", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "sync_stale" || evs[0].Condition.State != "firing" {
+		t.Fatalf("sync_stale = %+v", evs)
+	}
+	evs = Evaluate(ctx, Change{Subject: "svc:1", Reporter: "server", Key: "srv.sync.nvd.freshness", Old: "stale", New: "ok", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "sync_fresh" || evs[0].Condition.State != "resolved" {
+		t.Fatalf("sync_fresh = %+v", evs)
+	}
+
+	// Simple rules + OS eol_soon + MarshalJSONFields.
+	evs = Evaluate(ctx, Change{Subject: "vm:1", Reporter: "server", Key: "srv.os.support_status", Old: "supported", New: "eol_soon", Existed: true})
+	if len(evs) != 1 || evs[0].Type != "os_eol_soon" || evs[0].Severity != "warn" {
+		t.Fatalf("os_eol_soon = %+v", evs)
+	}
+	cj, condj := MarshalJSONFields(evs[0])
+	if !strings.Contains(cj, `"srv.os.support_status"`) || !strings.Contains(condj, `"firing"`) {
+		t.Fatalf("MarshalJSONFields = (%q, %q)", cj, condj)
+	}
+	for _, pair := range [][2]string{
+		{"kernel.release", "kernel_changed"},
+		{"os.version", "os_upgraded"},
+		{"os.id", "os_changed"},
+		{"service.version", "app_deployed"},
+		{"id.machine_id", "identity_drift"},
+		{"agent.version", "agent_upgraded"},
+	} {
+		got := Evaluate(ctx, Change{Subject: "vm:1", Reporter: "vm:1", Key: pair[0], Old: "a", New: "b", Existed: true})
+		if len(got) != 1 || got[0].Type != pair[1] {
+			t.Errorf("key %s: got %+v, want %s", pair[0], got, pair[1])
+		}
+	}
+}

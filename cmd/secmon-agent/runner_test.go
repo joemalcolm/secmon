@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,14 +24,33 @@ import (
 	"github.com/joemalcolm/secmon/internal/proto"
 )
 
+var (
+	sharedAgentOnce sync.Once
+	sharedAgentBin  string
+	sharedAgentErr  error
+)
+
 func buildTestAgentBinary(t *testing.T) string {
 	t.Helper()
-	bin := filepath.Join(t.TempDir(), "secmon-agent")
-	cmd := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("go build agent: %v\n%s", err, out)
+	sharedAgentOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "secmon-agent-testbin-*")
+		if err != nil {
+			sharedAgentErr = err
+			return
+		}
+		bin := filepath.Join(dir, "secmon-agent")
+		cmd := exec.Command("go", "build", "-o", bin, ".")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			sharedAgentErr = os.ErrInvalid
+			t.Logf("go build agent: %v\n%s", err, out)
+			return
+		}
+		sharedAgentBin = bin
+	})
+	if sharedAgentErr != nil {
+		t.Fatalf("failed to build shared agent binary: %v", sharedAgentErr)
 	}
-	return bin
+	return sharedAgentBin
 }
 
 func TestConfig_LoadAndValidate(t *testing.T) {
@@ -379,5 +399,33 @@ func TestClient_MTLSEnrol409DedupAndRetries(t *testing.T) {
 	badClient.Sleep = func(context.Context, time.Duration) error { return nil }
 	if err := badClient.PushSnapshot(context.Background(), snap, time.Second); err == nil {
 		t.Fatal("expected SPKI pin mismatch error")
+	}
+
+	// 5. runAgent dry-run & runCycle multi-subject + defaultSleep cancel + truncateUTF8 coverage.
+	colDir := filepath.Join(tmp, "cols-cycle")
+	if err := os.MkdirAll(colDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(colDir, "00-id"), []byte("#!/bin/sh\n\"$SECMON_EMIT\" kv asset.id linux:dmi:dry1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var outBuf, errBuf bytes.Buffer
+	code := run("secmon-agent", []string{
+		"-dry-run", "-sandbox", "off",
+		"-collectors", colDir,
+		"-private-dir", filepath.Join(tmp, "priv-dry"),
+		"-state-dir", filepath.Join(tmp, "state-dry"),
+	}, buildTestAgentBinary(t), nil, &outBuf, &errBuf)
+	if code != 0 || !strings.Contains(outBuf.String(), `"asset_id": "linux:dmi:dry1"`) {
+		t.Fatalf("runAgent -dry-run failed: code=%d out=%q err=%q", code, outBuf.String(), errBuf.String())
+	}
+
+	cctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := defaultSleep(cctx, time.Minute); err == nil {
+		t.Fatal("expected context canceled error from defaultSleep")
+	}
+	if got := truncateUTF8("hello€world", 7); got != "hello" {
+		t.Fatalf("truncateUTF8 rune boundary = %q, want hello", got)
 	}
 }

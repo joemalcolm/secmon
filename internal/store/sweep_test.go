@@ -134,4 +134,64 @@ role     = "primary"
 	if n, _ := st.CountEventsByType("svc:vulntools.net", "tls_cert_expired"); n != 1 {
 		t.Fatalf("expected 1 tls_cert_expired, got %d", n)
 	}
+
+	// Renew TLS cert & refresh nvd sync -> tls expiry resolved and sync_fresh fired!
+	tRenew := tExpired.Add(time.Minute)
+	svcSnap.Seq = 3
+	svcSnap.CollectedAt = tRenew.Unix()
+	svcSnap.Collectors["svc"].KV["tls.cert.not_after"] = fmt.Sprintf("%d", tRenew.Add(90*24*time.Hour).Unix())
+	svcSnap.Collectors["svc"].KV["sync.nvd.last_success"] = fmt.Sprintf("%d", tRenew.Unix())
+	if _, err := st.IngestSnapshot(svcSnap, "linux:dmi:host1", "10.0.0.1", pol, tRenew); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Sweep(pol, tRenew); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := st.CountEventsByType("svc:vulntools.net", "sync_fresh"); n != 1 {
+		t.Fatalf("expected 1 sync_fresh recovery event, got %d", n)
+	}
+
+	// Observer-only service liveness derivation (§9.1).
+	obsPol, err := policy.Parse([]byte(`
+[[grants]]
+reporter = "linux:dmi:probe1"
+subjects = ["svc:static.example"]
+role     = "observer"
+alias    = "eu1"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	obsSnap := &proto.Snapshot{
+		Proto:       2,
+		AssetID:     "svc:static.example",
+		Seq:         1,
+		CollectedAt: t0.Unix(),
+		Collectors: map[string]proto.CollectorResult{
+			"probe": {Status: "ok", KV: map[string]string{
+				"asset.id":        "svc:static.example",
+				"asset.kind":      "service",
+				"asset.profile":   "service",
+				"asset.lifecycle": "long",
+			}},
+		},
+	}
+	if _, err := st.IngestSnapshot(obsSnap, "linux:dmi:probe1", "10.0.0.9", obsPol, t0); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Sweep(obsPol, t0.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	var live string
+	_ = st.DB().QueryRow(`SELECT value FROM state WHERE subject='svc:static.example' AND key='srv.liveness' AND valid_to IS NULL`).Scan(&live)
+	if live != "alive" {
+		t.Fatalf("observer-only service srv.liveness = %q, want alive", live)
+	}
+	if err := st.Sweep(obsPol, t0.Add(20*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.DB().QueryRow(`SELECT value FROM state WHERE subject='svc:static.example' AND key='srv.liveness' AND valid_to IS NULL`).Scan(&live)
+	if live != "silent" {
+		t.Fatalf("observer-only service after timeout srv.liveness = %q, want silent", live)
+	}
 }

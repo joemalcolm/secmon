@@ -70,4 +70,23 @@ func TestServerCLI_VersionAndAdminSocket(t *testing.T) {
 	if code := run([]string{"admin", "-sock", sock, "reload-policy"}, &out, &errBuf); code != 0 {
 		t.Fatalf("admin reload-policy failed: code=%d err=%s", code, errBuf.String())
 	}
+
+	// Enrol a subject directly so reclassify and revoke-pin CLI subcommands succeed.
+	now := time.Now().UTC().Unix()
+	if _, err := st.EnrolReporter(tok.TokenHash, "linux:dmi:cli1", strings.Repeat("d", 64), "127.0.0.1", now); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"admin", "-sock", sock, "reclassify", "-subject", "linux:dmi:cli1", "-group", "db/prod", "-support-tier", "esm"}, &out, &errBuf); code != 0 {
+		t.Fatalf("admin reclassify failed: code=%d err=%s", code, errBuf.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"admin", "-sock", sock, "revoke-pin", "linux:dmi:cli1"}, &out, &errBuf); code != 0 {
+		t.Fatalf("admin revoke-pin failed: code=%d err=%s", code, errBuf.String())
+	}
+	if code := run([]string{"admin", "-sock", sock, "bogus"}, &out, &errBuf); code != 1 {
+		t.Fatalf("unknown admin subcommand should exit 1, got %d", code)
+	}
 }

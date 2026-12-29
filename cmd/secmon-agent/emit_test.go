@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -136,11 +135,7 @@ func TestRunEmit_Errors(t *testing.T) {
 
 func TestRunCollectorCmd_EndToEndWithBinary(t *testing.T) {
 	tmp := t.TempDir()
-	bin := filepath.Join(tmp, "secmon-agent")
-	build := exec.Command("go", "build", "-o", bin, ".")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
-	}
+	bin := buildTestAgentBinary(t)
 
 	script := filepath.Join(tmp, "20-test")
 	src := `#!/bin/sh

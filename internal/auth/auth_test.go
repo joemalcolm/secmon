@@ -259,4 +259,59 @@ func TestMode1_EnrolReenrolGroupCapAndRotation(t *testing.T) {
 	if _, err := st.AuthenticateSPKI(spki1, clk.Now().Unix()); err == nil {
 		t.Fatal("expected pending rotation key to expire after 24h")
 	}
+
+	// Handler validation & rate-limit paths:
+	// - oversized enrol body -> 413
+	bigReq := bytes.NewReader(bytes.Repeat([]byte("a"), 5000))
+	rBig, err := httpFor(c3).Post(srv.URL+"/v2/enrol", "application/json", bigReq)
+	if err != nil || rBig.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized enrol = %v err=%v, want 413", rBig, err)
+	}
+	rBig.Body.Close()
+
+	// - bad JSON / unknown field / bad asset_id on enrol -> 400
+	if code := postJSON(httpFor(c3), "/v2/enrol", map[string]string{"token": "x", "asset_id": "BAD", "extra": "1"}); code != http.StatusBadRequest {
+		t.Fatalf("bad enrol payload = %d, want 400", code)
+	}
+	// - unknown token -> 401
+	if code := postJSON(httpFor(c3), "/v2/enrol", map[string]string{"token": "no-such-token", "asset_id": "linux:dmi:x"}); code != http.StatusUnauthorized {
+		t.Fatalf("unknown enrol token = %d, want 401", code)
+	}
+	// - oversized rotate body -> 413; bad new_spki -> 400
+	rBigRot, err := httpFor(c3).Post(srv.URL+"/v2/rotate", "application/json", bytes.NewReader(bytes.Repeat([]byte("a"), 5000)))
+	if err != nil || rBigRot.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized rotate = %v err=%v, want 413", rBigRot, err)
+	}
+	rBigRot.Body.Close()
+	if code := postJSON(httpFor(c3), "/v2/rotate", map[string]string{"new_spki": "short"}); code != http.StatusBadRequest {
+		t.Fatalf("bad new_spki = %d, want 400", code)
+	}
+
+	// - Per-IP enrol rate limit (10/min) -> 429 once exceeded.
+	got429 := false
+	for i := 0; i < 15; i++ {
+		if code := postJSON(httpFor(c3), "/v2/enrol", map[string]string{"token": "x", "asset_id": "linux:dmi:rl"}); code == http.StatusTooManyRequests {
+			got429 = true
+			break
+		}
+	}
+	if !got429 {
+		t.Fatal("expected 429 from per-IP enrol rate limiter")
+	}
+
+	// Direct AuthenticateReadToken & FormatSPKIShort coverage.
+	rawRT, _ := GenerateToken()
+	_ = st.CreateReadToken(HashToken(rawRT), "mcp", "web/*", clk.Now().Unix())
+	reqNoHdr := httptest.NewRequest(http.MethodGet, "/", nil)
+	if _, err := AuthenticateReadToken(st, reqNoHdr); err == nil {
+		t.Fatal("expected error for missing Authorization header")
+	}
+	reqGood := httptest.NewRequest(http.MethodGet, "/", nil)
+	reqGood.Header.Set("Authorization", "Bearer "+rawRT)
+	if rec, err := AuthenticateReadToken(st, reqGood); err != nil || rec.GroupGlob != "web/*" {
+		t.Fatalf("AuthenticateReadToken = (%+v, %v)", rec, err)
+	}
+	if FormatSPKIShort("0123456789abcdef") != "0123456789ab" || FormatSPKIShort("abc") != "abc" {
+		t.Fatal("FormatSPKIShort failed")
+	}
 }

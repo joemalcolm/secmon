@@ -242,3 +242,120 @@ alias    = "probe-eu1"
 		t.Fatalf("expected exactly 1 subject_throttled event in window, got %d", n)
 	}
 }
+
+func TestIngest_RebootPackagesDiffKeyConflictRecoveryAndBadPURL(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "secmon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	pol, err := policy.Parse([]byte(`
+[[grants]]
+reporter = "linux:dmi:rep2"
+subjects = ["svc:shared"]
+role     = "primary"
+
+[[grants]]
+reporter = "linux:dmi:rep1"
+subjects = ["svc:shared"]
+role     = "primary"
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t0 := time.Date(2026, 12, 29, 1, 0, 0, 0, time.UTC)
+	p1 := []string{"pkg:deb/debian/bash@5.1?arch=amd64&distro=debian-12"}
+	h1, _ := jcs.HashStringSlice(p1)
+	p2 := []string{"pkg:deb/debian/bash@5.2?arch=amd64&distro=debian-12"}
+	h2, _ := jcs.HashStringSlice(p2)
+
+	// 1. Container reboot + boot_time_regressed + packages_changed (exercises txLookup.RecentValues, ListBody, SubjectKind).
+	s1 := makeValidSystemSnap("container:docker:c1", 1, t0, h1, p1)
+	s1.Collectors["00-identity"].KV["asset.kind"] = "container"
+	s1.Collectors["00-identity"].KV["asset.lifecycle"] = "ephemeral"
+	s1.Collectors["10-boot"].KV["proc1.started"] = fmt.Sprintf("%d", t0.Add(-20*time.Minute).Unix())
+	if _, err := st.IngestSnapshot(s1, "container:docker:c1", "10.0.0.1", pol, t0); err != nil {
+		t.Fatal(err)
+	}
+
+	t1 := t0.Add(time.Minute)
+	s2 := makeValidSystemSnap("container:docker:c1", 2, t1, h2, p2)
+	s2.Collectors["00-identity"].KV["asset.kind"] = "container"
+	s2.Collectors["00-identity"].KV["asset.lifecycle"] = "ephemeral"
+	s2.Collectors["10-boot"].KV["boot.id"] = "boot-2"
+	// Make new boot.time older than previous boot.time -> boot_time_regressed!
+	s2.Collectors["10-boot"].KV["boot.time"] = fmt.Sprintf("%d", t0.Add(-2*time.Hour).Unix())
+	s2.Collectors["10-boot"].KV["proc1.started"] = fmt.Sprintf("%d", t0.Add(-10*time.Minute).Unix())
+	res, err := st.IngestSnapshot(s2, "container:docker:c1", "10.0.0.1", pol, t1)
+	if err != nil || !res.InventoryChanged {
+		t.Fatalf("IngestSnapshot s2: res=%+v err=%v", res, err)
+	}
+	for _, want := range []string{"host_reboot", "boot_time_regressed", "container_restarted", "packages_changed"} {
+		if n, _ := st.CountEventsByType("container:docker:c1", want); n != 1 {
+			t.Errorf("expected 1 %s event, got %d", want, n)
+		}
+	}
+
+	// 2. Invalid purl list rejected with value_invalid while keeping previous valid inventory hash.
+	badPurls := []string{"not-a-valid-purl"}
+	badHash, _ := jcs.HashStringSlice(badPurls)
+	sBad := makeValidSystemSnap("container:docker:c1", 3, t1, badHash, badPurls)
+	sBad.Collectors["00-identity"].KV["asset.kind"] = "container"
+	sBad.Collectors["00-identity"].KV["asset.lifecycle"] = "ephemeral"
+	if _, err := st.IngestSnapshot(sBad, "container:docker:c1", "10.0.0.1", pol, t1); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := st.CountEventsByType("container:docker:c1", "value_invalid"); n != 1 {
+		t.Fatalf("expected 1 value_invalid for bad purl list, got %d", n)
+	}
+
+	// 3. Collector omitted -> collector_removed, then returns -> collector_recovered & required keys resolved.
+	sOmit := makeValidSystemSnap("container:docker:c1", 4, t1, h2, nil)
+	sOmit.Collectors["00-identity"].KV["asset.kind"] = "container"
+	sOmit.Collectors["00-identity"].KV["asset.lifecycle"] = "ephemeral"
+	delete(sOmit.Collectors, "20-os")
+	delete(sOmit.Collectors["agent"].KV, "agent.collector.20-os")
+	if _, err := st.IngestSnapshot(sOmit, "container:docker:c1", "10.0.0.1", pol, t1); err != nil {
+		t.Fatal(err)
+	}
+	sBack := makeValidSystemSnap("container:docker:c1", 5, t1, h2, nil)
+	sBack.Collectors["00-identity"].KV["asset.kind"] = "container"
+	sBack.Collectors["00-identity"].KV["asset.lifecycle"] = "ephemeral"
+	if _, err := st.IngestSnapshot(sBack, "container:docker:c1", "10.0.0.1", pol, t1); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := st.CountEventsByType("container:docker:c1", "collector_recovered"); n != 1 {
+		t.Fatalf("expected 1 collector_recovered after removed collector returned, got %d", n)
+	}
+
+	// 4. Key conflict between two reporters attempting to own the same key (§5.6).
+	mkSvc := func(seq uint64, ver string) *proto.Snapshot {
+		return &proto.Snapshot{
+			Proto:       2,
+			AssetID:     "svc:shared",
+			Seq:         seq,
+			CollectedAt: t1.Unix(),
+			Collectors: map[string]proto.CollectorResult{
+				"svc": {Status: "ok", KV: map[string]string{
+					"asset.id":        "svc:shared",
+					"asset.id_source": "operator",
+					"asset.kind":      "service",
+					"asset.profile":   "service",
+					"asset.lifecycle": "long",
+					"service.version": ver,
+				}},
+			},
+		}
+	}
+	if _, err := st.IngestSnapshot(mkSvc(1, "1.0"), "linux:dmi:rep1", "10.0.0.1", pol, t1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.IngestSnapshot(mkSvc(1, "2.0"), "linux:dmi:rep2", "10.0.0.2", pol, t1); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := st.CountEventsByType("svc:shared", "key_conflict"); n == 0 {
+		t.Fatal("expected key_conflict when rep2 attempts to overwrite keys owned by rep1")
+	}
+}

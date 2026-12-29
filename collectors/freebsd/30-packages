@@ -1,0 +1,51 @@
+#!/bin/sh
+# FreeBSD package inventory, audit, and jails collector (protocol v2, §8.1, §8.2, §8.4).
+set -eu
+
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+
+AWK_PURL='
+BEGIN {
+	for (i = 0; i < 256; i++) ord[sprintf("%c", i)] = i
+}
+function pct(s,    out, i, c) {
+	out = ""
+	for (i = 1; i <= length(s); i++) {
+		c = substr(s, i, 1)
+		if (c ~ /[A-Za-z0-9._~-]/) out = out c
+		else out = out sprintf("%%%02X", ord[c])
+	}
+	return out
+}
+'
+
+if command -v pkg >/dev/null 2>&1; then
+	"$EMIT" kv pkg.manager pkg
+	pkg query '%n	%v	%q' 2>/dev/null |
+		awk -F '\t' "$AWK_PURL"'
+		$1 != "" && $2 != "" {
+			p = "pkg:freebsd/" pct($1) "@" pct($2)
+			if ($3 != "") { p = p "?arch=" pct($3) }
+			print p
+		}' | LC_ALL=C sort -u | "$EMIT" list pkg.inventory
+
+	if [ "${SECMON_PKG_AUDIT:-1}" != "0" ]; then
+		# pkg audit -F exits 1 when vulnerabilities are found; capture output safely.
+		audit_out=$(pkg audit -F 2>/dev/null || true)
+		cves=$(printf '%s\n' "$audit_out" | grep -Eo 'CVE-[0-9]{4}-[0-9]{4,}' | LC_ALL=C sort -u || true)
+		if [ -n "$cves" ]; then
+			printf '%s\n' "$cves" | "$EMIT" list pkg.audit
+		fi
+	fi
+else
+	"$EMIT" kv pkg.manager none
+fi
+
+# Report running jails when on host (not inside a jail).
+jailed=$(sysctl -n security.jail.jailed 2>/dev/null || echo 0)
+if [ "$jailed" != "1" ] && command -v jls >/dev/null 2>&1; then
+	jails=$(jls -h jid name host.hostname 2>/dev/null | awk 'NR > 1 && $1 != "" { print $1 ":" $2 ":" $3 }' | LC_ALL=C sort -u || true)
+	if [ -n "$jails" ]; then
+		printf '%s\n' "$jails" | "$EMIT" list guests.jails
+	fi
+fi

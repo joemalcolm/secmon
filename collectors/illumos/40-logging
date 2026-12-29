@@ -1,0 +1,49 @@
+#!/bin/sh
+# illumos / SmartOS logging posture and canary collector (protocol v2, §8.1 & §10).
+set -eu
+
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+STATE=${SECMON_STATE_DIR:-/var/db/secmon/state/self/40-logging}
+LOCAL_LOG=${SECMON_LOCAL_LOG:-/var/adm/messages}
+
+procs=$(ps -e -o comm= 2>/dev/null || true)
+
+syslog="none"
+auditd="stopped"
+forwarder="none"
+
+for p in $procs; do
+	base=$(basename "$p" 2>/dev/null || echo "$p")
+	case "$base" in
+		syslogd|rsyslogd|syslog-ng) syslog=$base ;;
+		auditd) auditd=running ;;
+		vector|fluent-bit|filebeat|promtail) forwarder=$base ;;
+	esac
+done
+
+"$EMIT" kv log.syslog "$syslog"
+"$EMIT" kv log.auditd "$auditd"
+"$EMIT" kv log.forwarder "$forwarder"
+
+mkdir -p "$STATE" 2>/dev/null || true
+prev_file="$STATE/last-canary"
+if [ -s "$prev_file" ]; then
+	prev_nonce=$(tr -d '\r\n' < "$prev_file" 2>/dev/null || true)
+	if [ -n "$prev_nonce" ] && [ -r "$LOCAL_LOG" ]; then
+		if grep -Fq "$prev_nonce" "$LOCAL_LOG" 2>/dev/null; then
+			"$EMIT" kv log.canary.local found
+		else
+			"$EMIT" kv log.canary.local absent
+		fi
+	fi
+fi
+
+nonce=$(od -An -tx1 -N16 /dev/urandom | tr -d ' \n\t')
+asset_id=${SECMON_ASSET_ID:-unknown}
+if command -v logger >/dev/null 2>&1 && logger -t secmon-canary "secmon-canary asset=$asset_id nonce=$nonce" 2>/dev/null; then
+	"$EMIT" kv log.canary.nonce "$nonce"
+	"$EMIT" kv log.canary.submitted yes
+	printf '%s\n' "$nonce" > "$prev_file.tmp.$$" 2>/dev/null && mv "$prev_file.tmp.$$" "$prev_file" 2>/dev/null || true
+else
+	"$EMIT" kv log.canary.submitted no
+fi

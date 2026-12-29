@@ -1,0 +1,47 @@
+#!/bin/sh
+# illumos / SmartOS OS and kernel collector (protocol v2, §8.1 & §8.4).
+set -eu
+
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+ROOT=${SECMON_ROOT:-}
+emit() { [ -n "$2" ] && "$EMIT" kv "$1" "$2"; return 0; }
+trim() { printf '%s' "$1" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+
+uname_s=$(trim "$(uname -s)")
+uname_r=$(trim "$(uname -r)")
+uname_v=$(trim "$(uname -v)")
+
+rel_line=""
+if [ -r "$ROOT/etc/release" ]; then
+	rel_line=$(trim "$(head -n 1 "$ROOT/etc/release" 2>/dev/null || true)")
+fi
+
+os_id="illumos"
+os_name="illumos"
+os_ver="$uname_v"
+
+case "$uname_v $rel_line" in
+	*joyent_*|*SmartOS*)
+		os_id="smartos"
+		os_name="SmartOS"
+		os_ver="$uname_v"
+		;;
+	*OmniOS*|*omnios*)
+		os_id="omnios"
+		os_name="OmniOS"
+		;;
+	*OpenIndiana*)
+		os_id="openindiana"
+		os_name="OpenIndiana"
+		;;
+esac
+
+# OTel semantic convention uses "solaris" for illumos/Solaris OS family.
+emit os.type "solaris"
+emit os.id "$os_id"
+emit os.name "$os_name"
+emit os.version "$os_ver"
+emit os.description "${rel_line:-$os_name $os_ver}"
+emit kernel.name "$uname_s"
+emit kernel.release "$uname_r"
+emit kernel.version "$uname_v"

@@ -1,0 +1,35 @@
+#!/bin/sh
+# FreeBSD boot identity collector (protocol v2, §8.1 & §8.4).
+# Derives boot.id from kern.boottime + host identifier.
+set -eu
+
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+trim() { printf '%s' "$1" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+
+raw_bt=$(sysctl -n kern.boottime 2>/dev/null || true)
+# Format on FreeBSD: "{ sec = 1700000000, usec = 123456 } Tue Nov 14 ..." or plain integer.
+boot_time=$(printf '%s\n' "$raw_bt" | sed -n 's/.*[[:space:]{]sec[[:space:]]*=[[:space:]]*\([0-9][0-9]*\).*/\1/p' | head -n 1)
+if [ -z "$boot_time" ]; then
+	boot_time=$(printf '%s\n' "$raw_bt" | sed -n 's/^\([0-9][0-9]*\)$/\1/p' | head -n 1)
+fi
+
+host_id=${SECMON_ASSET_ID:-}
+[ -z "$host_id" ] && host_id=$(trim "$(sysctl -n kern.hostuuid 2>/dev/null || uname -n)")
+
+hash_str() {
+	if command -v sha256 >/dev/null 2>&1; then
+		printf '%s' "$1" | sha256 -q 2>/dev/null || printf '%s' "$1" | sha256 | awk '{print $NF}'
+	elif command -v sha256sum >/dev/null 2>&1; then
+		printf '%s' "$1" | sha256sum | awk '{print $1}'
+	elif command -v openssl >/dev/null 2>&1; then
+		printf '%s' "$1" | openssl dgst -sha256 | awk '{print $NF}'
+	else
+		printf '%s' "$1" | cksum | awk '{print $1}'
+	fi
+}
+
+if [ -n "$boot_time" ]; then
+	boot_id=$(trim "$(hash_str "freebsd:$host_id:$boot_time")")
+	[ -n "$boot_id" ] && "$EMIT" kv boot.id "$boot_id"
+	"$EMIT" kv boot.time "$boot_time"
+fi

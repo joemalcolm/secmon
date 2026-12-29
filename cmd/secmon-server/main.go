@@ -85,6 +85,7 @@ func runServer(args []string, stderr io.Writer) error {
 	eolBaseURL := fs.String("eol-url", eol.DefaultBaseURL, "OS lifecycle feed base URL")
 	sourceURL := fs.String("source-url", "https://secmon.local", "CloudEvents source URI for events and outputs")
 	sweepEvery := fs.Duration("sweep", 15*time.Second, "how often to evaluate derived state sweeps")
+	gcEvery := fs.Duration("gc-every", time.Hour, "how often to run storage retention and list-ring GC")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -262,6 +263,28 @@ func runServer(args []string, stderr io.Writer) error {
 				case <-t.C:
 					if err := st.Sweep(polMgr.Current(), clk.Now()); err != nil {
 						log.Printf("sweep: %v", err)
+					}
+				}
+			}
+		}()
+	}
+
+	if *gcEvery > 0 {
+		go func() {
+			t := time.NewTicker(*gcEvery)
+			defer t.Stop()
+			for {
+				select {
+				case <-bgCtx.Done():
+					return
+				case <-t.C:
+					stats, err := st.GC(store.DefaultGCConfig(), clk.Now())
+					if err != nil {
+						log.Printf("gc: %v", err)
+					} else if stats.ListsDeleted > 0 || stats.SubjectsArchived > 0 || stats.StateRowsPruned > 0 || stats.EventsPruned > 0 {
+						log.Printf("gc reclaimed: ring=%d lists=%d archived=%d pins=%d state=%d events=%d canaries=%d",
+							stats.RingEvicted, stats.ListsDeleted, stats.SubjectsArchived, stats.PinsDeleted,
+							stats.StateRowsPruned, stats.EventsPruned, stats.CanariesPruned)
 					}
 				}
 			}

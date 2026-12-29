@@ -1,0 +1,31 @@
+#!/bin/sh
+# illumos / SmartOS boot identity collector (protocol v2, §8.1 & §8.4).
+# Derives boot.id from kstat boot_time + hostid.
+set -eu
+
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+trim() { printf '%s' "$1" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+
+boot_time=$(kstat -p unix:0:system_misc:boot_time 2>/dev/null | awk '{print $NF}' | head -n 1 || true)
+boot_time=$(printf '%s' "$boot_time" | sed -n 's/^\([0-9][0-9]*\)$/\1/p')
+
+host_id=$(trim "$(hostid 2>/dev/null || true)")
+[ -z "$host_id" ] && host_id=${SECMON_ASSET_ID:-$(trim "$(uname -n)")}
+
+hash_str() {
+	if command -v sha256sum >/dev/null 2>&1; then
+		printf '%s' "$1" | sha256sum | awk '{print $1}'
+	elif command -v digest >/dev/null 2>&1; then
+		printf '%s' "$1" | digest -a sha256
+	elif command -v openssl >/dev/null 2>&1; then
+		printf '%s' "$1" | openssl dgst -sha256 | awk '{print $NF}'
+	else
+		printf '%s' "$1" | cksum | awk '{print $1}'
+	fi
+}
+
+if [ -n "$boot_time" ]; then
+	boot_id=$(trim "$(hash_str "illumos:$host_id:$boot_time")")
+	[ -n "$boot_id" ] && "$EMIT" kv boot.id "$boot_id"
+	"$EMIT" kv boot.time "$boot_time"
+fi

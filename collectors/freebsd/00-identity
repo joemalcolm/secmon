@@ -1,0 +1,155 @@
+#!/bin/sh
+# FreeBSD asset identity collector (protocol v2, §4.2, §4.4, §4.5, §8.1).
+# Emits strict JSONL via $SECMON_EMIT.
+set -eu
+
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+STATE=${SECMON_STATE_DIR:-/var/db/secmon/state/self/00-identity}
+
+emit() { [ -n "$2" ] && "$EMIT" kv "$1" "$2"; return 0; }
+trim() { printf '%s' "$1" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+
+is_placeholder_uuid() {
+	case "$1" in
+		""|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff|03000200-0400-0500-0006-000700080009)
+			return 0 ;;
+	esac
+	stripped=$(printf '%s' "$1" | tr -d '-')
+	case "$stripped" in
+		*[!0]*) ;;
+		*) return 0 ;;
+	esac
+	case "$stripped" in
+		*[!f]*) ;;
+		*) return 0 ;;
+	esac
+	return 1
+}
+
+normalize_arch() {
+	case "$1" in
+		amd64|x86_64) echo amd64 ;;
+		arm64|aarch64) echo arm64 ;;
+		arm*|armv*) echo arm32 ;;
+		i386|x86) echo x86 ;;
+		powerpc64*) echo ppc64 ;;
+		powerpc*) echo ppc32 ;;
+		riscv64*) echo riscv64 ;;
+		*) echo "" ;;
+	esac
+}
+
+persisted_uuid() {
+	f="$STATE/asset-uuid"
+	mkdir -p "$STATE" 2>/dev/null || true
+	if [ ! -s "$f" ]; then
+		if command -v uuidgen >/dev/null 2>&1; then
+			uuidgen | tr 'A-F' 'a-f' > "$f.tmp.$$" && mv "$f.tmp.$$" "$f"
+		else
+			od -An -tx1 -N16 /dev/urandom | tr -d ' \n' | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/' > "$f.tmp.$$" && mv "$f.tmp.$$" "$f"
+		fi
+	fi
+	trim "$(cat "$f" 2>/dev/null || true)"
+}
+
+raw_dmi=$(trim "$(kenv smbios.system.uuid 2>/dev/null | tr 'A-F' 'a-f' || true)")
+hostuuid=$(trim "$(sysctl -n kern.hostuuid 2>/dev/null | tr 'A-F' 'a-f' || true)")
+jailed=$(trim "$(sysctl -n security.jail.jailed 2>/dev/null || echo 0)")
+vm_guest=$(trim "$(sysctl -n kern.vm_guest 2>/dev/null || echo none)")
+
+dmi_uuid=""
+dmi_uuid_invalid=""
+if [ -n "$raw_dmi" ]; then
+	if is_placeholder_uuid "$raw_dmi"; then
+		dmi_uuid_invalid=$raw_dmi
+	else
+		dmi_uuid=$raw_dmi
+	fi
+fi
+if is_placeholder_uuid "$hostuuid"; then
+	hostuuid=""
+fi
+
+virt=""
+if [ "$jailed" = "1" ]; then
+	kind=jail
+	lifecycle=${SECMON_LIFECYCLE:-long}
+elif [ -n "$vm_guest" ] && [ "$vm_guest" != "none" ]; then
+	kind=vm
+	virt=$vm_guest
+	lifecycle=${SECMON_LIFECYCLE:-long}
+else
+	kind=host
+	lifecycle=${SECMON_LIFECYCLE:-long}
+fi
+
+resolve_fresh() {
+	if [ -n "$dmi_uuid" ] && [ "$jailed" != "1" ]; then
+		id="freebsd:dmi:$dmi_uuid"; source="dmi-uuid"; hint="$dmi_uuid"
+	elif [ -n "$hostuuid" ]; then
+		id="freebsd:hostuuid:$hostuuid"; source="hostuuid"; hint="$hostuuid"
+	else
+		u=$(persisted_uuid)
+		id="freebsd:uuid:$u"; source="persisted-uuid"; hint="$u"
+	fi
+}
+
+read_pin_field() {
+	sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p' "$2" | head -n 1
+}
+
+write_pin() {
+	mkdir -p "$STATE" 2>/dev/null || return 0
+	printf '{"asset.id":"%s","source":"%s","hint":"%s"}\n' "$1" "$2" "$3" > "$STATE/identity.json.tmp.$$" &&
+		mv "$STATE/identity.json.tmp.$$" "$STATE/identity.json"
+}
+
+previous_id=""
+if [ -n "${SECMON_ASSET_ID:-}" ]; then
+	id=$SECMON_ASSET_ID
+	source=operator
+else
+	pin_file="$STATE/identity.json"
+	if [ -s "$pin_file" ]; then
+		pin_id=$(read_pin_field 'asset\.id' "$pin_file")
+		pin_src=$(read_pin_field 'source' "$pin_file")
+		pin_hint=$(read_pin_field 'hint' "$pin_file")
+		cur_hint=""
+		case "$pin_src" in
+			dmi-uuid) cur_hint=$dmi_uuid ;;
+			hostuuid) cur_hint=$hostuuid ;;
+			persisted-uuid) cur_hint=$pin_hint ;;
+		esac
+		if [ -n "$pin_id" ] && { [ -z "$cur_hint" ] || [ "$cur_hint" = "$pin_hint" ]; }; then
+			id=$pin_id
+			source=$pin_src
+		else
+			resolve_fresh
+			if [ -n "$pin_id" ] && [ "$id" != "$pin_id" ]; then
+				previous_id=$pin_id
+			fi
+			write_pin "$id" "$source" "$hint"
+		fi
+	else
+		resolve_fresh
+		write_pin "$id" "$source" "$hint"
+	fi
+fi
+
+case "$id" in *:uuid:) echo "cannot persist fallback uuid in $STATE" >&2; exit 1 ;; esac
+
+emit asset.id "$id"
+emit asset.id_source "$source"
+emit asset.kind "$kind"
+emit asset.profile "system"
+emit asset.lifecycle "$lifecycle"
+emit asset.group "${SECMON_ASSET_GROUP:-}"
+emit asset.parent "${SECMON_PARENT_ID:-}"
+emit asset.previous_id "$previous_id"
+
+emit host.name "$(trim "$(uname -n)")"
+emit host.arch "$(normalize_arch "$(uname -m)")"
+emit id.dmi_uuid "$dmi_uuid"
+emit id.dmi_uuid_invalid "$dmi_uuid_invalid"
+emit id.hostuuid "$hostuuid"
+emit virt.type "$virt"

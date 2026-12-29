@@ -1709,7 +1709,7 @@ this spec, roughly in the order they should be fixed:
 |---|---|---|---|
 | 1 | Collector output | JSON Lines + `$SECMON_EMIT` + fail-closed parser + Linux & svc collectors implemented (`M0`–`M1`) | JSON Lines + emit helper; fail closed (§5) |
 | 2 | Collector failure | Agent fail-closed discard (`M1`) + server carry-forward & `collector_removed` (`M3`) implemented | carried forward (§5.3, §6.5) |
-| 3 | Identity | DMI-first + pinning + container hint separation implemented for Linux (`M1`); FreeBSD/illumos pending (`M8`) | §4.2, §4.5 |
+| 3 | Identity | DMI-first + pinning + container hint separation implemented for Linux (`M1`), FreeBSD, and illumos/SmartOS (`M8`) | §4.2, §4.5 |
 | 4 | Key names | OTel + v2 keys implemented in agent/collectors (`M0`–`M1`); `log.dev_log` dropped | OTel names where meanings match; `log.dev_log` dropped (§8) |
 | 5 | Inventory | Sorted purl lists implemented for dpkg/rpm/apk + Go/npm/Composer lockfiles (`M1`) | purl list (§8.2) |
 | 6 | Auth & planes | Pinned Ed25519 mTLS (Mode 1), Mode 2 CA URI SAN/SPIFFE, enrolment/rotation tokens, 3-plane separation & `0600` Unix socket admin implemented (`M2`) | pinned keys + enrolment tokens; separate write/read/admin planes (§7) |
@@ -1718,7 +1718,7 @@ this spec, roughly in the order they should be fixed:
 | 9 | Events | CloudEvents 1.0 envelope, firing/resolved conditions, TOML severity policy, `subject_throttled` dampening (`M3`) & HTTP NDJSON push with Standard Webhooks HMAC signing (`M7`) implemented | CloudEvents with conditions; TOML policy; HTTP NDJSON push (§12) |
 | 10 | Canary | Hardened UDP/TCP (RFC 6587)/TLS (RFC 5425) syslog with bounded in-memory ring buffer, Axiom APL query-out adapter, `POST /v2/canary`, and `canary_max_age` sweep implemented (`M4`) | + TCP/TLS syslog (ring buffer), query-out adapters, `canary_max_age` (§10) |
 | 11 | Derived state & feeds | Liveness, TLS expiry, sync freshness, log canary, Base OS EOL (`endoflife.date`), and async CVE/OSV/VuXML/pkgsrc/KEV matching + OpenVEX triage implemented (`M3`–`M6`) | + TLS expiry, sync freshness, OS EOL lifecycle, normalized CVE/OSV matching (§9.3–§9.6, §11) |
-| 12 | Read API, exports, retention | OpenAPI 3.1 Read API, CycloneDX/SPDX SBOM & formula-safe CSV exports, hardened HTML UI, and read-only stdio/HTTP MCP server implemented (`M7`); list/event retention GC pending (`M8`) | OpenAPI 3.1 Read API, `/v2/vulns`, SBOM export, MCP, list/event retention GC (§13, §14) |
+| 12 | Read API, exports, retention | OpenAPI 3.1 Read API, CycloneDX/SPDX SBOM & formula-safe CSV exports, hardened HTML UI, read-only stdio/HTTP MCP server (`M7`), and list-ring + 400-day retention GC (`M8`) implemented | OpenAPI 3.1 Read API, `/v2/vulns`, SBOM export, MCP, list/event retention GC (§13, §14) |
 
 ## 19. Open questions
 

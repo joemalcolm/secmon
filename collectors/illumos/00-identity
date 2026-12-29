@@ -1,0 +1,118 @@
+#!/bin/sh
+# illumos / SmartOS asset identity collector (protocol v2, §4.2, §4.4, §4.5, §8.1).
+# Emits strict JSONL via $SECMON_EMIT.
+set -eu
+
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+STATE=${SECMON_STATE_DIR:-/var/db/secmon/state/self/00-identity}
+
+emit() { [ -n "$2" ] && "$EMIT" kv "$1" "$2"; return 0; }
+trim() { printf '%s' "$1" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+
+normalize_arch() {
+	case "$1" in
+		amd64|x86_64|i86pc) echo amd64 ;;
+		arm64|aarch64) echo arm64 ;;
+		i386|x86) echo x86 ;;
+		*) echo "" ;;
+	esac
+}
+
+persisted_uuid() {
+	f="$STATE/asset-uuid"
+	mkdir -p "$STATE" 2>/dev/null || true
+	if [ ! -s "$f" ]; then
+		od -An -tx1 -N16 /dev/urandom | tr -d ' \n' | sed 's/^\(........\)\(....\)\(....\)\(....\)\(............\)$/\1-\2-\3-\4-\5/' > "$f.tmp.$$" && mv "$f.tmp.$$" "$f"
+	fi
+	trim "$(cat "$f" 2>/dev/null || true)"
+}
+
+zone=$(trim "$(zonename 2>/dev/null || echo global)")
+hostid_val=$(trim "$(hostid 2>/dev/null | tr 'A-F' 'a-f' || true)")
+sysinfo_uuid=""
+if [ "$zone" = "global" ] && command -v sysinfo >/dev/null 2>&1; then
+	sysinfo_uuid=$(sysinfo 2>/dev/null | sed -n 's/.*"UUID"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1 | tr 'A-F' 'a-f' || true)
+fi
+
+if [ "$zone" != "global" ]; then
+	kind=zone
+	lifecycle=${SECMON_LIFECYCLE:-long}
+else
+	kind=host
+	lifecycle=${SECMON_LIFECYCLE:-long}
+fi
+
+resolve_fresh() {
+	if [ "$zone" != "global" ]; then
+		id="smartos:zone:$zone"; source="zonename"; hint="$zone"
+	elif [ -n "$sysinfo_uuid" ]; then
+		id="smartos:node:$sysinfo_uuid"; source="sysinfo-uuid"; hint="$sysinfo_uuid"
+	elif [ -n "$hostid_val" ]; then
+		id="illumos:hostid:$hostid_val"; source="hostid"; hint="$hostid_val"
+	else
+		u=$(persisted_uuid)
+		id="illumos:uuid:$u"; source="persisted-uuid"; hint="$u"
+	fi
+}
+
+read_pin_field() {
+	sed -n 's/.*"'"$1"'":"\([^"]*\)".*/\1/p' "$2" | head -n 1
+}
+
+write_pin() {
+	mkdir -p "$STATE" 2>/dev/null || return 0
+	printf '{"asset.id":"%s","source":"%s","hint":"%s"}\n' "$1" "$2" "$3" > "$STATE/identity.json.tmp.$$" &&
+		mv "$STATE/identity.json.tmp.$$" "$STATE/identity.json"
+}
+
+previous_id=""
+if [ -n "${SECMON_ASSET_ID:-}" ]; then
+	id=$SECMON_ASSET_ID
+	source=operator
+else
+	pin_file="$STATE/identity.json"
+	if [ -s "$pin_file" ]; then
+		pin_id=$(read_pin_field 'asset\.id' "$pin_file")
+		pin_src=$(read_pin_field 'source' "$pin_file")
+		pin_hint=$(read_pin_field 'hint' "$pin_file")
+		cur_hint=""
+		case "$pin_src" in
+			zonename) cur_hint=$zone ;;
+			sysinfo-uuid) cur_hint=$sysinfo_uuid ;;
+			hostid) cur_hint=$hostid_val ;;
+			persisted-uuid) cur_hint=$pin_hint ;;
+		esac
+		if [ -n "$pin_id" ] && { [ -z "$cur_hint" ] || [ "$cur_hint" = "$pin_hint" ]; }; then
+			id=$pin_id
+			source=$pin_src
+		else
+			resolve_fresh
+			if [ -n "$pin_id" ] && [ "$id" != "$pin_id" ]; then
+				previous_id=$pin_id
+			fi
+			write_pin "$id" "$source" "$hint"
+		fi
+	else
+		resolve_fresh
+		write_pin "$id" "$source" "$hint"
+	fi
+fi
+
+case "$id" in *:uuid:) echo "cannot persist fallback uuid in $STATE" >&2; exit 1 ;; esac
+
+raw_arch=$(trim "$(isainfo -k 2>/dev/null || uname -m)")
+
+emit asset.id "$id"
+emit asset.id_source "$source"
+emit asset.kind "$kind"
+emit asset.profile "system"
+emit asset.lifecycle "$lifecycle"
+emit asset.group "${SECMON_ASSET_GROUP:-}"
+emit asset.parent "${SECMON_PARENT_ID:-}"
+emit asset.previous_id "$previous_id"
+
+emit host.name "$(trim "$(uname -n)")"
+emit host.arch "$(normalize_arch "$raw_arch")"
+emit id.zonename "$zone"
+emit id.sysinfo_uuid "$sysinfo_uuid"
+emit id.hostid "$hostid_val"

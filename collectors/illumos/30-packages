@@ -1,0 +1,72 @@
+#!/bin/sh
+# illumos / SmartOS package inventory (pkgsrc/IPS), audit, and guests collector (protocol v2, §8.1, §8.2, §8.4).
+set -eu
+
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+arch=$(isainfo -k 2>/dev/null || uname -m)
+
+AWK_PURL='
+BEGIN {
+	for (i = 0; i < 256; i++) ord[sprintf("%c", i)] = i
+}
+function pct(s,    out, i, c) {
+	out = ""
+	for (i = 1; i <= length(s); i++) {
+		c = substr(s, i, 1)
+		if (c ~ /[A-Za-z0-9._~-]/) out = out c
+		else out = out sprintf("%%%02X", ord[c])
+	}
+	return out
+}
+'
+
+if command -v pkg_info >/dev/null 2>&1; then
+	"$EMIT" kv pkg.manager pkgsrc
+	pkg_info -a -I 2>/dev/null |
+		awk -v arch="$arch" "$AWK_PURL"'
+		$1 != "" {
+			nv = $1
+			# Split at last "-" followed by a digit (pkgsrc convention: foo-bar-1.2.3nb1).
+			if (match(nv, /-[0-9][^-]*$/)) {
+				name = substr(nv, 1, RSTART - 1)
+				ver = substr(nv, RSTART + 1)
+				p = "pkg:pkgsrc/" pct(name) "@" pct(ver)
+				if (arch != "") { p = p "?arch=" pct(arch) }
+				print p
+			}
+		}' | LC_ALL=C sort -u | "$EMIT" list pkg.inventory
+
+	if [ "${SECMON_PKG_AUDIT:-1}" != "0" ] && command -v pkg_admin >/dev/null 2>&1; then
+		# pkg_admin audit exits non-zero when vulnerabilities are found.
+		audit_out=$(pkg_admin audit 2>/dev/null || true)
+		cves=$(printf '%s\n' "$audit_out" | grep -Eo 'CVE-[0-9]{4}-[0-9]{4,}' | LC_ALL=C sort -u || true)
+		if [ -n "$cves" ]; then
+			printf '%s\n' "$cves" | "$EMIT" list pkg.audit
+		fi
+	fi
+elif command -v pkg >/dev/null 2>&1; then
+	"$EMIT" kv pkg.manager ips
+	pkg list -H 2>/dev/null |
+		awk "$AWK_PURL"'
+		$1 != "" && $2 != "" {
+			print "pkg:ips/" pct($1) "@" pct($2)
+		}' | LC_ALL=C sort -u | "$EMIT" list pkg.inventory
+else
+	"$EMIT" kv pkg.manager none
+fi
+
+# Report guests (VMs / zones) when running in the global zone.
+zone=$(zonename 2>/dev/null || echo global)
+if [ "$zone" = "global" ]; then
+	if command -v vmadm >/dev/null 2>&1; then
+		vms=$(vmadm list -H -o uuid,type,state,alias 2>/dev/null | awk 'NF >= 3 { print $1 ":" $2 ":" $3 ":" $4 }' | LC_ALL=C sort -u || true)
+		if [ -n "$vms" ]; then
+			printf '%s\n' "$vms" | "$EMIT" list guests.vms
+		fi
+	elif command -v zoneadm >/dev/null 2>&1; then
+		zones=$(zoneadm list -cp 2>/dev/null | awk -F ':' '$2 != "global" && $2 != "" { print $2 ":" $3 ":" $6 }' | LC_ALL=C sort -u || true)
+		if [ -n "$zones" ]; then
+			printf '%s\n' "$zones" | "$EMIT" list guests.zones
+		fi
+	fi
+fi

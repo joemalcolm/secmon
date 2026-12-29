@@ -183,9 +183,24 @@ func (s *Store) IngestSnapshot(
 			return nil, err
 		}
 		if baseKey := referencedHashes[h]; baseKey != "" {
-			if _, err := tx.Exec(`INSERT INTO subject_list_ring(subject, key, sha256, seq_order, byte_size) VALUES(?, ?, ?, ?, ?)
-				ON CONFLICT(subject, key, sha256) DO UPDATE SET seq_order = excluded.seq_order`,
-				subject, keyPrefix+baseKey, h, nowUnix, len(bodyBytes)); err != nil {
+			if err := upsertListRingTx(tx, subject, keyPrefix+baseKey, h, int64(len(bodyBytes))); err != nil {
+				return nil, err
+			}
+		}
+	}
+
+	// Ensure dedup-referenced (already acked) lists are also recorded in this
+	// subject's ring so shared/reused lists stay pinned in seq order (§13).
+	for h, baseKey := range referencedHashes {
+		if invalidListHashes[h] {
+			continue
+		}
+		if _, uploaded := snap.Lists[h]; uploaded {
+			continue
+		}
+		var sz int64
+		if err := tx.QueryRow(`SELECT byte_size FROM lists WHERE sha256 = ?`, h).Scan(&sz); err == nil {
+			if err := upsertListRingTx(tx, subject, keyPrefix+baseKey, h, sz); err != nil {
 				return nil, err
 			}
 		}
@@ -523,6 +538,17 @@ func (s *Store) IngestSnapshot(
 }
 
 // --- helpers used by ingest and sweep ---
+
+func upsertListRingTx(tx *sql.Tx, subject, key, sha string, byteSize int64) error {
+	var nextSeq int64
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq_order), 0) + 1 FROM subject_list_ring WHERE subject = ?`, subject).Scan(&nextSeq); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO subject_list_ring(subject, key, sha256, seq_order, byte_size) VALUES(?, ?, ?, ?, ?)
+		ON CONFLICT(subject, key, sha256) DO UPDATE SET seq_order = excluded.seq_order, byte_size = excluded.byte_size`,
+		subject, key, sha, nextSeq, byteSize)
+	return err
+}
 
 func loadSubjectAttrs(tx *sql.Tx, id string) (attrs policy.SubjectAttrs, exists bool, lockedAt int64, err error) {
 	attrs.AssetID = id

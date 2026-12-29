@@ -1,0 +1,25 @@
+#!/bin/sh
+# FreeBSD OS and kernel collector (protocol v2, §8.1 & §8.4).
+set -eu
+
+EMIT=${SECMON_EMIT:?SECMON_EMIT must be set}
+emit() { [ -n "$2" ] && "$EMIT" kv "$1" "$2"; return 0; }
+trim() { printf '%s' "$1" | tr -d '\r\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+
+userland_ver=""
+kernel_rel=""
+if command -v freebsd-version >/dev/null 2>&1; then
+	userland_ver=$(trim "$(freebsd-version -u 2>/dev/null || true)")
+	kernel_rel=$(trim "$(freebsd-version -k 2>/dev/null || true)")
+fi
+[ -z "$userland_ver" ] && userland_ver=$(trim "$(uname -r)")
+[ -z "$kernel_rel" ] && kernel_rel=$(trim "$(uname -r)")
+
+emit os.type "freebsd"
+emit os.id "freebsd"
+emit os.name "FreeBSD"
+emit os.version "$userland_ver"
+emit os.description "FreeBSD $userland_ver"
+emit kernel.name "$(trim "$(uname -s)")"
+emit kernel.release "$kernel_rel"
+emit kernel.version "$(trim "$(uname -v)")"

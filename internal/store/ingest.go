@@ -467,7 +467,7 @@ func (s *Store) IngestSnapshot(
 		}
 	}
 
-	// 8. Derived liveness: a snapshot is proof of life (§9.1).
+	// 8. Derived liveness & immediate OS EOL evaluation (§9.1, §9.6).
 	livenessKey := "srv.liveness"
 	if isObserver {
 		livenessKey = "srv.ext." + alias + ".liveness"
@@ -476,6 +476,13 @@ func (s *Store) IngestSnapshot(
 		return nil, err
 	} else if c != nil {
 		changes = append(changes, *c)
+	}
+	if !isObserver {
+		eolChanges, err := evalOSEOLTx(tx, subAttrs, thresholds, now)
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, eolChanges...)
 	}
 
 	// 9. Evaluate rules on all state changes.

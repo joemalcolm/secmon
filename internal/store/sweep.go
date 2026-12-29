@@ -75,12 +75,18 @@ func (s *Store) Sweep(pol *policy.Policy, now time.Time) error {
 		}
 		changes = append(changes, livenessChanges...)
 
-		// 2. Evaluate TLS expiry (§9.3) from primary or observer tls.cert.not_after.
+		// 2. Evaluate TLS expiry (§9.3) and base OS EOL lifecycle (§9.6).
 		tlsChanges, err := sweepTLSExpiryTx(tx, attrs, th, nowUnix)
 		if err != nil {
 			return err
 		}
 		changes = append(changes, tlsChanges...)
+
+		eolChanges, err := evalOSEOLTx(tx, attrs, th, now)
+		if err != nil {
+			return err
+		}
+		changes = append(changes, eolChanges...)
 
 		// 3. Evaluate sync freshness (§9.4) and log canary (§9.2, §10) while subject is alive.
 		if primaryAlive {

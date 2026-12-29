@@ -1,0 +1,5 @@
+[
+  {"cycle": "24.04", "lts": true, "support": "2029-05-31", "eol": "2029-05-31", "extendedSupport": "2034-04-25"},
+  {"cycle": "22.04", "lts": true, "support": "2027-04-01", "eol": "2027-04-01", "extendedSupport": "2032-04-01"},
+  {"cycle": "23.10", "lts": false, "support": "2024-07-11", "eol": "2024-07-11", "extendedSupport": false}
+]

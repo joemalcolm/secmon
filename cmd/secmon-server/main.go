@@ -23,6 +23,7 @@ import (
 	"github.com/joemalcolm/secmon/internal/auth"
 	"github.com/joemalcolm/secmon/internal/canary"
 	"github.com/joemalcolm/secmon/internal/clock"
+	"github.com/joemalcolm/secmon/internal/eol"
 	"github.com/joemalcolm/secmon/internal/policy"
 	"github.com/joemalcolm/secmon/internal/store"
 )
@@ -71,6 +72,8 @@ func runServer(args []string, stderr io.Writer) error {
 	axiomDataset := fs.String("axiom-dataset", "", "optional Axiom dataset for query-out canary polling")
 	axiomBaseURL := fs.String("axiom-url", "", "optional Axiom API base URL")
 	axiomPoll := fs.Duration("axiom-poll", time.Minute, "Axiom query-out canary poll interval")
+	eolSync := fs.Duration("eol-sync", 0, "optional endoflife.date OS lifecycle sync interval (e.g. 24h)")
+	eolBaseURL := fs.String("eol-url", eol.DefaultBaseURL, "OS lifecycle feed base URL")
 	sweepEvery := fs.Duration("sweep", 15*time.Second, "how often to evaluate derived state sweeps")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -186,6 +189,28 @@ func runServer(args []string, stderr io.Writer) error {
 				case <-t.C:
 					if _, err := poller.PollOnce(bgCtx); err != nil {
 						log.Printf("axiom canary poll: %v", err)
+					}
+				}
+			}
+		}()
+	}
+
+	if *eolSync > 0 {
+		eolSyncer := eol.NewSyncer(st, clk)
+		eolSyncer.BaseURL = *eolBaseURL
+		go func() {
+			if _, err := eolSyncer.SyncOnce(bgCtx); err != nil {
+				log.Printf("eol initial sync: %v", err)
+			}
+			t := time.NewTicker(*eolSync)
+			defer t.Stop()
+			for {
+				select {
+				case <-bgCtx.Done():
+					return
+				case <-t.C:
+					if _, err := eolSyncer.SyncOnce(bgCtx); err != nil {
+						log.Printf("eol sync: %v", err)
 					}
 				}
 			}

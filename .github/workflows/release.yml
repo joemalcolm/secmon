@@ -92,7 +92,7 @@ jobs:
 
       - name: Attest SLSA build provenance (public repos)
         if: ${{ github.event.repository.private == false }}
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/secmon_*.tar.gz

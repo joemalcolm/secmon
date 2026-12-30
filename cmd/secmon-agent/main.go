@@ -20,7 +20,8 @@ import (
 	"github.com/joemalcolm/secmon/internal/clock"
 )
 
-const agentVersion = "0.2.0-dev"
+// agentVersion is overridden at release build time via -ldflags "-X main.agentVersion=...".
+var agentVersion = "0.2.0-dev"
 
 func main() {
 	selfExe, _ := os.Executable()

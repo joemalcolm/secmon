@@ -1,139 +1,100 @@
 # secmon
 
-A playground for security monitoring through asset **state**: agents push
-full key-value snapshots, and the server keeps them as change points and
-turns changes into events. Logging pipelines are out of scope, except that
-secmon checks they deliver (see *log canary*).
+Security monitoring through asset **state** (protocol v2): sandboxed agents
+push signed JSON snapshots over mTLS, and the server tracks every key as a
+temporal span, derives liveness/TLS/canary/OS-EOL/CVE state, and emits
+CloudEvents 1.0 alerts.
 
 ```
-collectors (sh) ──key=value──▶ secmon-agent ──JSON snapshot──▶ secmon-server
-                                    │                          ├─ state  (asset, key, value, valid_from, valid_to)
-          logger ── syslog ─ ─ ─ ─ ─│─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ▶├─ events (derived from state changes)
-                                                               └─ report  http://127.0.0.1:8080/
+collectors (sh / JSONL) ─▶ secmon-agent (Landlock) ──mTLS──▶ secmon-server
+                                │                             ├─ Plane 1: Ingress (:8443, write-only mTLS)
+       logger ─▶ syslog / Axiom ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─ ─▶├─ Plane 2: Read / HTML UI / SBOM / MCP (127.0.0.1:8080)
+                                                              ├─ Plane 3: Admin CLI (0600 Unix socket)
+                                                              └─ Push:    HTTP NDJSON CloudEvents (Standard Webhooks)
 ```
 
-See [docs/SPEC.md](docs/SPEC.md) for the full specification (protocol v2); this
-README describes what is implemented today (v1).
+- Full specification: [docs/SPEC.md](docs/SPEC.md)
+- Implementation & test milestones: [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
+- Phase 2 container deployment: [docs/CONTAINERS.md](docs/CONTAINERS.md)
 
-## Run it
+## Features
+
+- **Strict 3-plane isolation:** direct mTLS write-only ingress (`POST /v2/enrol`, `/v2/rotate`, `/v2/snapshot`, `/v2/canary`), group-scoped read-only API/UI/MCP plane, and local `0600` Unix socket admin plane (`secmon-server admin ...`).
+- **Fail-closed collectors:** JSON Lines via `$SECMON_EMIT` (`secmon-agent emit`), rootless Linux Landlock sandboxing isolating collector child processes from `private_dir`, and platform collectors for **Linux**, **FreeBSD**, **illumos / SmartOS**, and **services**.
+- **Base OS End-of-Support (EOL) tracking:** syncs `endoflife.date` feeds with server-authoritative `asset.support_tier` (`standard`, `lts`, `esm`, `elts`, `eus`) and `/etc/os-release` `SUPPORT_END` fallback, emitting `os_eol_soon` (default 90-day lead) and `os_eol`.
+- **Normalized CVE & vulnerability matching:** async matching against OSV (`Debian`, `Ubuntu`, `npm`, `Go`), FreeBSD VuXML, SmartOS `pkgsrc`, and CISA KEV with CVSS v4.0/v3.1 scoring, OpenVEX triage, and deduplicated CVE sets per asset or per CVE.
+- **Log pipeline canary verification:** query-out (Axiom APL), hardened UDP/TCP (RFC 6587)/TLS (RFC 5425) syslog with fixed-size in-memory ring buffer, and `POST /v2/canary`.
+- **OpenAPI 3.1 Read API, Exports & Read-Only MCP:** `GET /v2/{summary,conditions,assets,events,vulns,diff,lists,openapi.json}`, CycloneDX 1.5 & SPDX 2.3 SBOM exports, formula-safe CSV exports, CSP-hardened HTML UI, and read-only MCP over stdio (`secmon-server mcp`) and `POST /v2/mcp`.
+- **Retention & GC:** per-subject historical list ring (current + last 10 unique lists / 32 MiB) and 400-day state/event retention with automatic archival and pin cleanup.
+
+## Quickstart
+
+### Build from source
 
 ```sh
 go build -o bin/ ./cmd/...
-SECMON_TOKEN=secret ./bin/secmon-server -db secmon.db
-SECMON_TOKEN=secret ./bin/secmon-agent -state-dir ./state -interval 5m   # or -dry-run
 ```
 
-The agent runs every executable in `collectors/<goos>/` in lexical order.
-With `-interval 0` (the default) it runs once, for cron. The server then
-expects a snapshot every `-default-interval`.
+### Start the server
 
-## Collector line format
-
+```sh
+./bin/secmon-server \
+  -db /var/lib/secmon/secmon.db \
+  -policy /etc/secmon/policy.toml \
+  -tls-cert /etc/secmon/server.crt \
+  -tls-key /etc/secmon/server.key \
+  -ingress-listen :8443 \
+  -read-listen 127.0.0.1:8080 \
+  -admin-sock /var/run/secmon/admin.sock \
+  -eol-sync 24h
 ```
-key=value
-key<<DELIM            # multi-line blob, e.g. a package inventory
-...
-DELIM
+
+### Mint tokens via the local admin Unix socket
+
+```sh
+# One-time enrolment token with server-authoritative classification
+./bin/secmon-server admin -sock /var/run/secmon/admin.sock enrol-token \
+  -scope 'linux:dmi:*' -kind vm -profile system -lifecycle long -group web/prod
+
+# Group-scoped read-only token for Read API, HTML UI, and MCP
+./bin/secmon-server admin -sock /var/run/secmon/admin.sock read-token \
+  -name ops-readonly -group 'web/*'
 ```
 
-Keys match `[a-z0-9][a-z0-9_.-]*`. A blob is stored once by hash; the
-snapshot carries `key.sha256` and `key.lines`. If two collectors emit the
-same key, the later one wins. `srv.*` is reserved for state the server
-derives.
+### Run the agent
 
-## Asset identity
+```sh
+# Inspect a single collector locally
+./bin/secmon-agent run-collector --pretty collectors/linux/20-os
 
-Every asset has an `asset.id` that is unique and textual:
-`<scheme>:<namespace>:<value>`. The first matching rule wins:
+# Run against secmon-server (enrols on first run if enrol token is supplied)
+./bin/secmon-agent -config /etc/secmon/agent.toml
+```
 
-| # | situation | asset.id |
-|---|---|---|
-| 1 | operator sets `$SECMON_ASSET_ID` | used verbatim, e.g. `ctr:web/frontend-0` |
-| 2 | container, container ID discoverable | `container:<runtime>:<64-hex id>` |
-| 3 | Kubernetes pod, no container ID | `k8s:<namespace>/<pod>` |
-| 4 | container, nothing else | `container:<runtime>:uuid:<persisted>` |
-| 5 | host/VM with `/etc/machine-id` | `linux:machine-id:<id>` |
-| 6 | host/VM with readable DMI UUID | `linux:dmi:<uuid>` |
-| 7 | fallback | `linux:uuid:<persisted in state dir>` |
+## Testing
 
-Every hint is also reported (`id.machine_id`, `id.dmi_uuid`,
-`id.container_id`, `id.k8s_*`), so identities can be correlated later. A
-change in any of them raises `identity_drift`.
+```sh
+go vet ./...
+go vet -tags=load ./test/load/...
+go test -race -count=1 ./...
+go test -v -count=1 -tags=load ./test/load/...
+sh collectors/test/run_linux_tests.sh
+sh collectors/test/run_freebsd_tests.sh
+sh collectors/test/run_illumos_tests.sh
+```
 
-Containers don't need their host to be visible. Each reports its own
-`asset.kind=container`, and these optional settings let you describe them:
+## Release Process
 
-- `SECMON_LIFECYCLE=long|ephemeral`: defaults to `ephemeral` for
-  containers, `long` otherwise. A silent `long` asset is `asset_silent`
-  (warn); a silent `ephemeral` one is `asset_gone` (info).
-- `SECMON_ASSET_GROUP`: the workload, e.g. `web/frontend`, used to
-  aggregate short-lived instances.
-- `SECMON_IMAGE`: the image reference or digest.
-- `SECMON_PARENT_ID`: the host's asset ID, when known.
+Releases are automated via GitHub Actions ([.github/workflows/release.yml](.github/workflows/release.yml)):
 
-A container shares its host's kernel. When its `boot.id` changes, that is
-reported as `host_reboot`, which may be the only sign of the host you get.
-
-Two assets claiming the same ID (cloned images, copied state dirs) show up
-as `seq_regressed` or `boot_time_regressed`.
-
-## Core keys (Linux today)
-
-| collector | keys |
-|---|---|
-| 00-identity | `asset.{id,id_source,kind,lifecycle,group,parent,hostname}`, `id.*`, `virt.type`, `container.{runtime,image}` |
-| 10-boot | `boot.id`, `boot.time` (unix seconds), `proc1.started` |
-| 20-os | `os.{id,version_id,codename,pretty_name}`, `kernel.{name,release,version}`, `arch` |
-| 30-packages | `pkg.manager`, `pkg.inventory` (blob: name, version, arch, source, source version), `pkg.reboot_required` |
-| 40-logging | `log.{syslog,auditd,forwarder,dev_log}`, `log.canary.{nonce,submitted}` |
-| (agent) | `agent.{version,goos,interval}`, `agent.collector.<name>=ok\|error` |
-| (server) | `srv.liveness=alive\|silent\|gone`, `srv.canary=ok\|missing` |
-
-## Log canary
-
-On each run, `40-logging` logs `secmon-canary nonce=<32 hex>` through
-`logger`. The server expects that nonce to come back through the logging
-pipeline within `-canary-grace`. It can arrive two ways:
-
-- **syslog**: forward to the server's UDP listener (`-syslog`, default
-  `127.0.0.1:5514`).
-- **HTTP**: have your log store call `POST /v1/canary {"nonce": "..."}`.
-
-If it doesn't arrive, the server raises `canary_missing`. Note that
-`log.canary.submitted=yes` only means `logger` exited 0, which it also does
-when nothing is listening on `/dev/log`.
-
-## Events
-
-`asset_new`, `asset_silent`, `asset_gone`, `asset_returned`, `reboot`,
-`host_reboot`, `boot_time_regressed`, `container_restarted`,
-`kernel_changed`, `os_upgraded`, `os_changed`, `packages_changed` (with a
-diff), `reboot_required`, `logging_changed`, `canary_missing`,
-`canary_recovered`, `identity_drift`, `seq_regressed`, `collector_failed`,
-`collector_recovered`, `agent_upgraded`.
-
-Rules live in `cmd/secmon-server/rules.go`, keyed by state key. A change
-with no rule is still in the history; it just doesn't raise an event.
-
-## HTTP API
-
-- `POST /v1/snapshot`: agent push (bearer token)
-- `POST /v1/canary`: canary receipt from a log store (bearer token)
-- `GET /v1/assets`: assets with their current state
-- `GET /v1/events?since=<id>[&asset=<id>]`: tail events
-- `GET /`, `GET /asset?id=…`, `GET /blob/<sha256>`: HTML report
-
-## Next steps
-
-1. **CVEs**: match `pkg.inventory` against OSV (Debian/Ubuntu by source
-   package), VuXML for FreeBSD and pkgsrc-vulnerabilities for SmartOS. Write
-   the result as derived `srv.cve.*` state so new and fixed CVEs become
-   events.
-2. **Container images**: SBOM per image digest rather than per container.
-3. **FreeBSD** collectors: `kern.hostuuid`, `sysctl kern.boottime`,
-   `freebsd-version -ku`, `pkg query`, `pkg audit`, `jls` for jails.
-4. **illumos/SmartOS** collectors: `hostid` + `zonename`/zone UUID,
-   `kstat -p unix:0:system_misc:boot_time`, `uname -v`, `pkg_info`,
-   `pkg_admin audit`, `vmadm list` / `zoneadm list` from the global zone.
-5. Transport: mTLS and per-asset credentials; send each blob only when its
-   hash is new to the server.
+1. Ensure `main` is green on [CI](.github/workflows/ci.yml).
+2. Create and push a semantic version tag:
+   ```sh
+   git tag -s v0.2.0 -m "Release v0.2.0"
+   git push origin v0.2.0
+   ```
+3. GitHub Actions automatically:
+   - Re-runs the full test gate (`go vet`, `-race` tests, `TS` security, `TR` E2E & load benchmark, and Linux/FreeBSD/illumos collector fixtures).
+   - Cross-compiles reproducible `CGO_ENABLED=0` archives for `linux/{amd64,arm64}`, `freebsd/{amd64,arm64}`, and `illumos/amd64` with the tag stamped into `version`.
+   - Generates `SHA256SUMS` and SLSA build provenance attestations (`gh attestation verify`).
+   - Publishes the GitHub Release with auto-generated release notes (pre-release tags like `v0.2.0-rc1` are flagged as pre-releases automatically).

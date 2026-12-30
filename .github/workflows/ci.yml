@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Vet, Race Tests, Load & Collector Fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Go vet
+        run: |
+          go vet ./...
+          go vet -tags=load ./test/load/...
+
+      - name: Go unit, security (TS), and E2E (TR) tests with race detector
+        run: go test -race -count=1 ./...
+
+      - name: Load & contention benchmark (TR, 1000 subjects x 1500 pkgs)
+        run: go test -v -count=1 -tags=load ./test/load/...
+
+      - name: Collector POSIX sh fixture suites (Linux, FreeBSD, illumos/SmartOS)
+        run: |
+          sh collectors/test/run_linux_tests.sh
+          sh collectors/test/run_freebsd_tests.sh
+          sh collectors/test/run_illumos_tests.sh
+
+      - name: Cross-compilation smoke check
+        run: |
+          set -eu
+          for pair in linux/amd64 linux/arm64; do
+            GOOS=${pair%/*} GOARCH=${pair#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/secmon-server
+          done
+          for pair in linux/amd64 linux/arm64 freebsd/amd64 freebsd/arm64 illumos/amd64; do
+            GOOS=${pair%/*} GOARCH=${pair#*/} CGO_ENABLED=0 go build -o /dev/null ./cmd/secmon-agent
+          done

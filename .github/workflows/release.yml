@@ -1,0 +1,114 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  verify:
+    name: Pre-release Verification Gate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run full verification gate
+        run: |
+          go vet ./...
+          go vet -tags=load ./test/load/...
+          go test -race -count=1 ./...
+          go test -v -count=1 -tags=load ./test/load/...
+          sh collectors/test/run_linux_tests.sh
+          sh collectors/test/run_freebsd_tests.sh
+          sh collectors/test/run_illumos_tests.sh
+
+  build-and-publish:
+    name: Build, Attest & Publish Release
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build cross-platform release archives
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          VERSION="${TAG#v}"
+          LDFLAGS="-s -w -X main.agentVersion=${VERSION} -X main.serverVersion=${VERSION}"
+          mkdir -p dist
+
+          build_bundle() {
+            os="$1"
+            arch="$2"
+            include_server="$3"
+            stage="dist/secmon_${VERSION}_${os}_${arch}"
+            mkdir -p "${stage}/bin" "${stage}/collectors"
+
+            GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 \
+              go build -trimpath -ldflags="${LDFLAGS}" -o "${stage}/bin/secmon-agent" ./cmd/secmon-agent
+
+            if [ "$include_server" = "yes" ]; then
+              GOOS="$os" GOARCH="$arch" CGO_ENABLED=0 \
+                go build -trimpath -ldflags="${LDFLAGS}" -o "${stage}/bin/secmon-server" ./cmd/secmon-server
+              cp -a schemas "${stage}/"
+            fi
+
+            cp -a "collectors/${os}" "${stage}/collectors/"
+            cp README.md docs/SPEC.md docs/CONTAINERS.md "${stage}/"
+
+            tar -C dist -czf "dist/secmon_${VERSION}_${os}_${arch}.tar.gz" "secmon_${VERSION}_${os}_${arch}"
+            rm -rf "${stage}"
+          }
+
+          build_bundle linux   amd64 yes
+          build_bundle linux   arm64 yes
+          build_bundle freebsd amd64 no
+          build_bundle freebsd arm64 no
+          build_bundle illumos amd64 no
+
+          (cd dist && sha256sum secmon_*.tar.gz > SHA256SUMS)
+          ls -lh dist/
+          cat dist/SHA256SUMS
+
+      - name: Attest SLSA build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/secmon_*.tar.gz
+            dist/SHA256SUMS
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          EXTRA_FLAGS=""
+          case "$TAG" in
+            *-*) EXTRA_FLAGS="--prerelease" ;;
+          esac
+          gh release create "$TAG" \
+            dist/secmon_*.tar.gz \
+            dist/SHA256SUMS \
+            --title "secmon $TAG" \
+            --generate-notes \
+            --verify-tag \
+            $EXTRA_FLAGS

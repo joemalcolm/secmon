@@ -31,7 +31,8 @@ import (
 	"github.com/joemalcolm/secmon/internal/vuln"
 )
 
-const serverVersion = "0.2.0-dev"
+// serverVersion is overridden at release build time via -ldflags "-X main.serverVersion=...".
+var serverVersion = "0.2.0-dev"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))

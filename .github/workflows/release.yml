@@ -72,6 +72,8 @@ jobs:
             fi
 
             cp -a "collectors/${os}" "${stage}/collectors/"
+            mkdir -p "${stage}/scripts"
+            cp scripts/upgrade-agent.sh "${stage}/scripts/"
             cp README.md docs/SPEC.md docs/CONTAINERS.md "${stage}/"
 
             tar -C dist -czf "dist/secmon_${VERSION}_${os}_${arch}.tar.gz" "secmon_${VERSION}_${os}_${arch}"

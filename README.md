@@ -69,6 +69,9 @@ go build -o bin/ ./cmd/...
 
 # Run against secmon-server (enrols on first run if enrol token is supplied)
 ./bin/secmon-agent -config /etc/secmon/agent.toml
+
+# Install or upgrade secmon-agent & collectors from GitHub Releases (verifies SHA256SUMS, preserves keys/state)
+./scripts/upgrade-agent.sh --version latest
 ```
 
 ## Testing

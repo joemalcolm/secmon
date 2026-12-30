@@ -36,11 +36,12 @@ jobs:
       - name: Load & contention benchmark (TR, 1000 subjects x 1500 pkgs)
         run: go test -v -count=1 -tags=load ./test/load/...
 
-      - name: Collector POSIX sh fixture suites (Linux, FreeBSD, illumos/SmartOS)
+      - name: Collector & upgrade script POSIX sh fixture suites
         run: |
           sh collectors/test/run_linux_tests.sh
           sh collectors/test/run_freebsd_tests.sh
           sh collectors/test/run_illumos_tests.sh
+          sh scripts/test_upgrade_agent.sh
 
       - name: Cross-compilation smoke check
         run: |

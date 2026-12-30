@@ -240,6 +240,23 @@ func (s *Store) Close() error { return s.db.Close() }
 // DB exposes the underlying *sql.DB for internal query modules.
 func (s *Store) DB() *sql.DB { return s.db }
 
+// WithWriteTx executes fn inside a write transaction serialized by Store.mu so
+// external writers (such as async vulnerability persistence) never collide with
+// snapshot ingest, sweeps, or GC on SQLite's single-writer lock.
+func (s *Store) WithWriteTx(fn func(tx *sql.Tx) error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // ClassificationAttrs are the server-authoritative classification attributes (§4.6).
 type ClassificationAttrs struct {
 	Kind        string `json:"kind,omitempty"`

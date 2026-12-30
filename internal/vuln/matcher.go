@@ -341,14 +341,8 @@ func (e *Engine) commitSubjectFindings(
 	auditItems []string,
 	nowUnix int64,
 ) error {
-	db := e.Store.DB()
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	// Load previous findings for subject.
+	return e.Store.WithWriteTx(func(tx *sql.Tx) error {
+		// Load previous findings for subject.
 	type fKey struct{ id, purl string }
 	prevMap := make(map[fKey]Finding)
 	rows, err := tx.Query(`SELECT vuln_id, purl, fixed, severity, kev, kev_added, COALESCE(cvss, 0), cvss_vector, distro_priority, COALESCE(epss, 0)
@@ -610,7 +604,8 @@ func (e *Engine) commitSubjectFindings(
 		}
 	}
 
-	return tx.Commit()
+	return nil
+	})
 }
 
 func loadAliasesTx(tx *sql.Tx, vulnID string) []string {

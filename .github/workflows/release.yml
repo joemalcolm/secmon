@@ -90,7 +90,8 @@ jobs:
           ls -lh dist/
           cat dist/SHA256SUMS
 
-      - name: Attest SLSA build provenance
+      - name: Attest SLSA build provenance (public repos)
+        if: ${{ github.event.repository.private == false }}
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: |

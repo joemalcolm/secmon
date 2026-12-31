@@ -188,7 +188,16 @@ func runServer(args []string, stderr io.Writer) error {
 		defer ln.Close()
 		go func() {
 			log.Printf("syslog canary (TLS RFC 5425) listening on tls://%s", *syslogTLS)
-			tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{srvCert}}
+			tlsCfg := &tls.Config{
+				MinVersion: tls.VersionTLS12,
+				CurvePreferences: []tls.CurveID{
+					tls.SecP384r1MLKEM1024,
+					tls.X25519MLKEM768,
+					tls.CurveP384,
+					tls.CurveP521,
+				},
+				Certificates: []tls.Certificate{srvCert},
+			}
 			if err := syslogSrv.ServeTLS(bgCtx, ln, tlsCfg); err != nil {
 				log.Printf("syslog-tls: %v", err)
 			}

@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
@@ -305,11 +307,18 @@ func TestClient_MTLSEnrol409DedupAndRetries(t *testing.T) {
 		}
 	}))
 	srv.TLS = &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		ClientAuth: tls.RequireAnyClientCert,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: []tls.CurveID{tls.SecP384r1MLKEM1024},
+		ClientAuth:       tls.RequireAnyClientCert,
 	}
 	srv.StartTLS()
 	defer srv.Close()
+
+	// Verify agent generated an ECDSA P-384 identity keypair (D35).
+	ecPub, ok := id.Cert.Leaf.PublicKey.(*ecdsa.PublicKey)
+	if !ok || ecPub.Curve != elliptic.P384() {
+		t.Fatalf("expected new agent identity key to be ECDSA P-384, got %T", id.Cert.Leaf.PublicKey)
+	}
 
 	// Write server CA PEM and compute server SPKI pin.
 	caPath := filepath.Join(tmp, "server-ca.pem")

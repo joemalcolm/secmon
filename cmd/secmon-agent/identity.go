@@ -1,7 +1,8 @@
 package main
 
 import (
-	"crypto/ed25519"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
@@ -19,15 +20,18 @@ import (
 	"time"
 )
 
-// AgentIdentity holds the agent's Ed25519 mTLS client certificate and SPKI pin (§7.1).
+// AgentIdentity holds the agent's mTLS client certificate and SPKI pin (§7.1, D35).
+// New identities are generated as ECDSA P-384 (accelerated migration off Ed25519/P-256);
+// existing Ed25519 keys continue loading seamlessly and can rotate via POST /v2/rotate.
+// Future work: migrate key generation to ML-DSA (FIPS 204) once supported natively in Go crypto/tls.
 type AgentIdentity struct {
 	Cert    tls.Certificate
 	SPKI    string // lowercase 64-hex SHA-256 of SubjectPublicKeyInfo
 	CertPEM []byte
 }
 
-// LoadOrCreateIdentity loads the Ed25519 key and self-signed X.509 cert from
-// privateDir (creating privateDir 0700 and generating a fresh key pair on first start).
+// LoadOrCreateIdentity loads the mTLS private key and self-signed X.509 cert from
+// privateDir (creating privateDir 0700 and generating a fresh ECDSA P-384 key pair on first start).
 func LoadOrCreateIdentity(privateDir string, now time.Time) (*AgentIdentity, error) {
 	if err := os.MkdirAll(privateDir, 0o700); err != nil {
 		return nil, fmt.Errorf("create private dir: %w", err)
@@ -40,7 +44,7 @@ func LoadOrCreateIdentity(privateDir string, now time.Time) (*AgentIdentity, err
 	certPath := filepath.Join(privateDir, "cert.pem")
 
 	if _, err := os.Stat(keyPath); os.IsNotExist(err) {
-		if err := generateSelfSignedEd25519(keyPath, certPath, now); err != nil {
+		if err := generateSelfSignedECDSAP384(keyPath, certPath, now); err != nil {
 			return nil, err
 		}
 	}
@@ -70,10 +74,10 @@ func LoadOrCreateIdentity(privateDir string, now time.Time) (*AgentIdentity, err
 	}, nil
 }
 
-func generateSelfSignedEd25519(keyPath, certPath string, now time.Time) error {
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+func generateSelfSignedECDSAP384(keyPath, certPath string, now time.Time) error {
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
-		return fmt.Errorf("generate ed25519 key: %w", err)
+		return fmt.Errorf("generate ecdsa p-384 key: %w", err)
 	}
 	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
 	if err != nil {
@@ -88,7 +92,7 @@ func generateSelfSignedEd25519(keyPath, certPath string, now time.Time) error {
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
 	if err != nil {
 		return fmt.Errorf("create self-signed cert: %w", err)
 	}

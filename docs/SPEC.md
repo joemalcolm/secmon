@@ -665,16 +665,21 @@ to a **reporter ID**. Two modes provide it.
 
 This is the SSH/WireGuard model.
 
-1. **Key generation.** The agent generates an Ed25519 key pair on first
-   start and wraps it in a self-signed X.509 certificate, created by the
-   standard library and only used to carry the key in TLS. The private key
-   never leaves the system and MUST be stored in an agent-private
-   directory (`0700`) outside `SECMON_STATE_DIR` so collectors cannot read
-   it (§5.1).
-2. **TLS.** The server requests a client certificate (TLS 1.3, or TLS 1.2
-   with AEAD ciphers only) without checking a CA chain. It identifies the
-   reporter by the **SHA-256 of the certificate's SubjectPublicKeyInfo**
-   (the SPKI pin).
+1. **Key generation.** The agent generates an **ECDSA P-384** key pair
+   on first start (aligned with the December 30, 2026 USG/NSA/NIST PQC
+   transition guidance moving off Ed25519 and P-256 toward P-384/P-521
+   and CNSA 2.0, D35) and wraps it in a self-signed X.509 certificate,
+   created by the standard library and only used to carry the key in TLS.
+   Because the server pins `SHA-256(SubjectPublicKeyInfo)`, existing
+   Ed25519 reporters remain supported and can migrate zero-downtime via
+   `POST /v2/rotate`. The private key never leaves the system and MUST be
+   stored in an agent-private directory (`0700`) outside `SECMON_STATE_DIR`
+   so collectors cannot read it (§5.1).
+2. **TLS.** The server enforces **TLS 1.3 only** with **hybrid post-quantum
+   key exchange** (`SecP384r1MLKEM1024`, CNSA 2.0-aligned P-384 + ML-KEM-1024,
+   no classical-only downgrade) and requests a client certificate
+   without checking a CA chain. It identifies the reporter by the **SHA-256
+   of the certificate's SubjectPublicKeyInfo** (the SPKI pin).
 3. **Enrolment.** On first contact the agent calls `POST /v2/enrol
    {"token": "…", "asset_id": "…"}` over that TLS connection. If the token
    allows that ID, the server records `asset_id → SPKI pin`, applies the
@@ -752,8 +757,9 @@ Stronger options, when the platform offers them:
 ### 7.4 Server certificate and TLS termination
 
 The server's own HTTPS certificate comes from ACME (e.g. Let's Encrypt) or
-an operator-provided certificate. Agents verify it against the system's
-trust store, or against a CA file or pinned SPKI given at install time.
+an operator-provided certificate (ECDSA P-384 recommended; D35). Agents
+verify it against the system's trust store, or against a CA file or pinned
+SPKI given at install time.
 
 **Direct mTLS termination.** Because Mode 1 requires inspecting arbitrary
 self-signed client certificates for their SPKI pin, the reporter ingress
@@ -1699,6 +1705,7 @@ signals, or degrade availability or alerting for the rest of the fleet.
 | D32 | 2026-12-28 | Server plane layout: `-ingress-listen :8443` (direct mTLS write-only), `-read-listen 127.0.0.1:8080` (read/UI/MCP), and Admin plane via local CLI over a `0600` Unix domain socket (`secmon-server admin …`) (§7.4, §7.5). |
 | D33 | 2026-12-28 | Initial fleet & vulnerability matching priority: Debian (`dpkg`/OSV), Node (`npm`/OSV), Go (`golang`/OSV), FreeBSD (`pkg`/VuXML), and SmartOS (`pkgsrc`/`pkg-vulnerabilities`) (§1.2, §11). |
 | D34 | 2026-12-28 | Canary return path confirmed: query-out (Axiom adapter first) as primary, syslog-in (ring-buffered) as default without a queryable store, and local check as diagnostic (§10). |
+| D35 | 2026-12-31 | Post-quantum transport & key transition (per Dec 30, 2026 USG/NSA/CISA/NIST joint statement): reporter mTLS ingress & agent require TLS 1.3 with hybrid ML-KEM key exchange (`SecP384r1MLKEM1024`, no classical-only or 128-bit curve downgrade) and generate ECDSA P-384 client keys (SPKI pinning remains algorithm-agile for zero-downtime rotation via `POST /v2/rotate`) (§7.1, §7.4). |
 
 ## 18. Implementation status
 
@@ -1712,7 +1719,7 @@ this spec, roughly in the order they should be fixed:
 | 3 | Identity | DMI-first + pinning + container hint separation implemented for Linux (`M1`), FreeBSD, and illumos/SmartOS (`M8`) | §4.2, §4.5 |
 | 4 | Key names | OTel + v2 keys implemented in agent/collectors (`M0`–`M1`); `log.dev_log` dropped | OTel names where meanings match; `log.dev_log` dropped (§8) |
 | 5 | Inventory | Sorted purl lists implemented for dpkg/rpm/apk + Go/npm/Composer lockfiles (`M1`) | purl list (§8.2) |
-| 6 | Auth & planes | Pinned Ed25519 mTLS (Mode 1), Mode 2 CA URI SAN/SPIFFE, enrolment/rotation tokens, 3-plane separation & `0600` Unix socket admin implemented (`M2`) | pinned keys + enrolment tokens; separate write/read/admin planes (§7) |
+| 6 | Auth & planes | TLS 1.3 hybrid PQC (`SecP384r1MLKEM1024`) mTLS with pinned ECDSA P-384 keys (Mode 1), Mode 2 CA URI SAN/SPIFFE, enrolment/rotation tokens, 3-plane separation & `0600` Unix socket admin implemented (`M2`, `D35`) | pinned keys + enrolment tokens; separate write/read/admin planes (§7) |
 | 7 | Reporter/subject | TOML policy + JSON Schema + `SIGHUP` reload + grants & observer `ext.<alias>.` prefixing implemented (`M2`–`M3`) | grants, primary/observer (§6.2) |
 | 8 | Body | `/v2/snapshot` atomic ingest, per-reporter `409` list dedup, rate/concurrency gate (`429`), anti-evasion locks implemented (`M3`) | `kv` per collector with status; JCS-hashed lists; `/v2/snapshot` |
 | 9 | Events | CloudEvents 1.0 envelope, firing/resolved conditions, TOML severity policy, `subject_throttled` dampening (`M3`) & HTTP NDJSON push with Standard Webhooks HMAC signing (`M7`) implemented | CloudEvents with conditions; TOML policy; HTTP NDJSON push (§12) |
@@ -1720,6 +1727,30 @@ this spec, roughly in the order they should be fixed:
 | 11 | Derived state & feeds | Liveness, TLS expiry, sync freshness, log canary, Base OS EOL (`endoflife.date`), and async CVE/OSV/VuXML/pkgsrc/KEV matching + OpenVEX triage implemented (`M3`–`M6`) | + TLS expiry, sync freshness, OS EOL lifecycle, normalized CVE/OSV matching (§9.3–§9.6, §11) |
 | 12 | Read API, exports, retention | OpenAPI 3.1 Read API, CycloneDX/SPDX SBOM & formula-safe CSV exports, hardened HTML UI, read-only stdio/HTTP MCP server (`M7`), and list-ring + 400-day retention GC (`M8`) implemented | OpenAPI 3.1 Read API, `/v2/vulns`, SBOM export, MCP, list/event retention GC (§13, §14) |
 
-## 19. Open questions
+## 19. Open questions & future cryptographic work
 
-None currently open (all draft 7 questions resolved in D29–D34).
+No protocol v2 open questions remain (all draft 7 questions resolved in D29–D35).
+
+### Future post-quantum cryptography (PQC) work
+
+Following the December 30, 2026 USG/NSA/CISA/NIST joint statement (D35),
+confidentiality in transit is already protected against Harvest-Now-Decrypt-Later
+via TLS 1.3 + `SecP384r1MLKEM1024` hybrid key exchange, and new agent keys
+use ECDSA P-384. Planned follow-up items once upstream stdlib/ecosystem support matures:
+
+1. **ML-DSA (FIPS 204) mTLS certificates:** Go 1.26 does not yet include
+   `crypto/mldsa` or native ML-DSA X.509/TLS certificate support in the standard
+   library. Once Go's `crypto/x509` and `crypto/tls` add native ML-DSA-87 / ML-DSA-65
+   support, switch `cmd/secmon-agent/identity.go` to generate ML-DSA keys and
+   roll existing fleets zero-downtime via `POST /v2/rotate` (no wire-protocol
+   change required because pins are `SHA-256(SPKI)`).
+2. **Fleet cryptographic posture auditing:** extend service/TLS collectors (§8.3)
+   to emit `tls.cert.key_type`, `tls.cert.sig_alg`, and negotiated `tls.kex` so
+   `secmon` can inventory and alert on deprecated classical algorithms (DSA,
+   P-256, Ed25519, RSA-2048, non-PQC key exchange) across monitored services.
+3. **Optional SHA-384 pin/hash mode (CNSA 2.0 NSS):** SHA-256 remains quantum-safe
+   for non-NSS deployments (128-bit preimage resistance under Grover's algorithm),
+   but strict CNSA 2.0 NSS profiles specify SHA-384 for hashes and signatures.
+4. **Hardened TLS 1.3-only syslog option:** add a `-syslog-tls-min13` flag once
+   deployed syslog forwarders (`rsyslog`, `syslog-ng`, `vector`) uniformly
+   support TLS 1.3 + ML-KEM.

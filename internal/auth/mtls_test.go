@@ -35,8 +35,14 @@ func TestMTLS_TLSVersionAndMode2URISAN(t *testing.T) {
 		ClientCAs: caPool,
 	})
 
+	var negotiatedVersion uint16
+	var negotiatedCurve tls.CurveID
 	srvCert, srvPool := makeServerCert(t, now)
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS != nil {
+			negotiatedVersion = r.TLS.Version
+			negotiatedCurve = r.TLS.CurveID
+		}
 		rep, _, err := au.AuthenticateReporter(r)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusUnauthorized)
@@ -48,43 +54,44 @@ func TestMTLS_TLSVersionAndMode2URISAN(t *testing.T) {
 	srv.StartTLS()
 	defer srv.Close()
 
-	// 1. Reject TLS 1.1 client handshake (§7.1).
+	// 1. Reject TLS 1.2 client handshake (D35: TLS 1.3 + hybrid PQC required).
 	oldTLS := &http.Client{
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
-				MaxVersion:   tls.VersionTLS11,
+				MinVersion:   tls.VersionTLS12,
+				MaxVersion:   tls.VersionTLS12,
 				RootCAs:      srvPool,
 				Certificates: []tls.Certificate{leafGood},
 			},
 		},
 	}
 	if _, err := oldTLS.Get(srv.URL); err == nil {
-		t.Fatal("expected TLS 1.1 handshake to be rejected")
+		t.Fatal("expected TLS 1.2 handshake to be rejected")
 	}
 
-	// 2. Reject TLS 1.2 with non-AEAD cipher suite.
-	nonAEAD := &http.Client{
+	// 2. Reject classical-only TLS 1.3 key exchange (no ML-KEM downgrade allowed, D35).
+	classicalOnly := &http.Client{
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
-				MinVersion:   tls.VersionTLS12,
-				MaxVersion:   tls.VersionTLS12,
-				CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA},
-				RootCAs:      srvPool,
-				Certificates: []tls.Certificate{leafGood},
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: []tls.CurveID{tls.X25519, tls.CurveP256, tls.CurveP384},
+				RootCAs:          srvPool,
+				Certificates:     []tls.Certificate{leafGood},
 			},
 		},
 	}
-	if _, err := nonAEAD.Get(srv.URL); err == nil {
-		t.Fatal("expected non-AEAD TLS 1.2 cipher to be rejected")
+	if _, err := classicalOnly.Get(srv.URL); err == nil {
+		t.Fatal("expected classical-only TLS 1.3 handshake to be rejected")
 	}
 
-	// 3. Valid Mode 2 cert with RFC 4151 tag URI SAN succeeds.
+	// 3. Valid Mode 2 cert negotiates TLS 1.3 + SecP384r1MLKEM1024 hybrid PQC key exchange.
 	goodClient := &http.Client{
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
-				MinVersion:   tls.VersionTLS12,
-				RootCAs:      srvPool,
-				Certificates: []tls.Certificate{leafGood},
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: IngressCurvePreferences,
+				RootCAs:          srvPool,
+				Certificates:     []tls.Certificate{leafGood},
 			},
 		},
 	}
@@ -93,14 +100,21 @@ func TestMTLS_TLSVersionAndMode2URISAN(t *testing.T) {
 		t.Fatalf("Mode 2 valid cert failed: resp=%v err=%v", resp, err)
 	}
 	resp.Body.Close()
+	if negotiatedVersion != tls.VersionTLS13 {
+		t.Fatalf("negotiated TLS version = %#x, want TLS 1.3 (%#x)", negotiatedVersion, tls.VersionTLS13)
+	}
+	if negotiatedCurve != tls.SecP384r1MLKEM1024 {
+		t.Fatalf("negotiated CurveID = %v, want SecP384r1MLKEM1024", negotiatedCurve)
+	}
 
 	// 4. Untrusted CA cert rejected with 401.
 	badClient := &http.Client{
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
-				MinVersion:   tls.VersionTLS12,
-				RootCAs:      srvPool,
-				Certificates: []tls.Certificate{leafUntrusted},
+				MinVersion:       tls.VersionTLS13,
+				CurvePreferences: IngressCurvePreferences,
+				RootCAs:          srvPool,
+				Certificates:     []tls.Certificate{leafUntrusted},
 			},
 		},
 	}

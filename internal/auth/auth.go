@@ -54,24 +54,25 @@ func CertSPKI(cert *x509.Certificate) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// IngressCurvePreferences enforces CNSA 2.0-aligned hybrid post-quantum TLS 1.3
+// key exchange (P-384 + ML-KEM-1024) on the reporter ingress plane with no
+// classical-only or 128-bit curve downgrade (D35, §7.1).
+var IngressCurvePreferences = []tls.CurveID{
+	tls.SecP384r1MLKEM1024,
+}
+
 // IngressTLSConfig builds the server TLS configuration for direct mTLS
-// termination (§7.1, §7.2, §7.4): TLS 1.3 or TLS 1.2 with AEAD ciphers only,
-// requiring a client certificate without enforcing a CA chain at handshake time
-// (so Mode 1 self-signed certificates and Mode 2 CA-signed certificates are
-// both inspected at the application layer).
+// termination (§7.1, §7.2, §7.4, D35): TLS 1.3 only with hybrid post-quantum
+// key exchange (SecP384r1MLKEM1024 preferred), requiring a client certificate
+// without enforcing a CA chain at handshake time (so Mode 1 self-signed
+// certificates and Mode 2 CA-signed certificates are both inspected at the
+// application layer).
 func IngressTLSConfig(serverCert tls.Certificate) *tls.Config {
 	return &tls.Config{
-		MinVersion: tls.VersionTLS12,
-		CipherSuites: []uint16{
-			tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-			tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
-			tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-			tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-			tls.TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
-			tls.TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
-		},
-		Certificates: []tls.Certificate{serverCert},
-		ClientAuth:   tls.RequireAnyClientCert,
+		MinVersion:       tls.VersionTLS13,
+		CurvePreferences: IngressCurvePreferences,
+		Certificates:     []tls.Certificate{serverCert},
+		ClientAuth:       tls.RequireAnyClientCert,
 	}
 }
 

@@ -19,7 +19,7 @@ collectors (sh / JSONL) ─▶ secmon-agent (Landlock) ──mTLS──▶ secmo
 
 ## Features
 
-- **Strict 3-plane isolation:** direct mTLS write-only ingress (`POST /v2/enrol`, `/v2/rotate`, `/v2/snapshot`, `/v2/canary`), group-scoped read-only API/UI/MCP plane, and local `0600` Unix socket admin plane (`secmon-server admin ...`).
+- **Strict 3-plane isolation & post-quantum mTLS:** direct **TLS 1.3** write-only ingress (`POST /v2/enrol`, `/v2/rotate`, `/v2/snapshot`, `/v2/canary`) enforcing CNSA 2.0-aligned hybrid post-quantum key exchange (`SecP384r1MLKEM1024`, no classical-only downgrade) with **ECDSA P-384** SPKI-pinned agent keys; group-scoped read-only API/UI/MCP plane; and local `0600` Unix socket admin plane (`secmon-server admin ...`).
 - **Fail-closed collectors:** JSON Lines via `$SECMON_EMIT` (`secmon-agent emit`), rootless Linux Landlock sandboxing isolating collector child processes from `private_dir`, and platform collectors for **Linux**, **FreeBSD**, **illumos / SmartOS**, and **services**.
 - **Base OS End-of-Support (EOL) tracking:** syncs `endoflife.date` feeds with server-authoritative `asset.support_tier` (`standard`, `lts`, `esm`, `elts`, `eus`) and `/etc/os-release` `SUPPORT_END` fallback, emitting `os_eol_soon` (default 90-day lead) and `os_eol`.
 - **Normalized CVE & vulnerability matching:** async matching against OSV (`Debian`, `Ubuntu`, `npm`, `Go`), FreeBSD VuXML, SmartOS `pkgsrc`, and CISA KEV with CVSS v4.0/v3.1 scoring, OpenVEX triage, and deduplicated CVE sets per asset or per CVE.
@@ -36,6 +36,8 @@ go build -o bin/ ./cmd/...
 ```
 
 ### Start the server
+
+Generate an ECDSA P-384 server certificate (recommended per [SPEC.md §7.4 / D35](docs/SPEC.md)) or use ACME, then start `secmon-server`:
 
 ```sh
 ./bin/secmon-server \

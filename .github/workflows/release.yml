@@ -17,11 +17,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: "1.26"
           cache: true
 
       - name: Run full verification gate
@@ -39,11 +39,11 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          go-version: "1.26"
           cache: true
 
       - name: Build cross-platform release archives
@@ -92,7 +92,7 @@ jobs:
 
       - name: Attest SLSA build provenance (public repos)
         if: ${{ github.event.repository.private == false }}
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-path: |
             dist/secmon_*.tar.gz

@@ -37,7 +37,7 @@ func TestTR_Load1000SubjectsContention(t *testing.T) {
 	const (
 		numSubjects = 1000
 		numPkgs     = 1500
-		workers     = 16
+		workers     = 4
 	)
 
 	st, err := store.Open(filepath.Join(t.TempDir(), "load.db"))

@@ -80,11 +80,11 @@ func applyLandlock(mode string, readExecPaths, readWritePaths []string) (bool, e
 	}
 
 	attr := unix.LandlockRulesetAttr{
-		Access_fs: handledFS,
+		Handled_access_fs: handledFS,
 	}
-	// Pass 8 bytes (Access_fs only) for maximum compatibility across ABI v1–v3,
-	// since Access_net was only added in ABI v4.
-	attrSize := unsafe.Sizeof(attr.Access_fs)
+	// Pass 8 bytes (Handled_access_fs only) for maximum compatibility across ABI v1–v3,
+	// since Handled_access_net was only added in ABI v4.
+	attrSize := unsafe.Sizeof(attr.Handled_access_fs)
 	fd, _, errno := unix.Syscall(
 		unix.SYS_LANDLOCK_CREATE_RULESET,
 		uintptr(unsafe.Pointer(&attr)),

@@ -4,7 +4,12 @@
 package auth
 
 import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
@@ -82,13 +87,36 @@ type Mode2Config struct {
 	SPIFFEMapper func(spiffeURI string) (assetID string, ok bool)
 }
 
+// ValidateClientPublicKey enforces the December 30, 2026 USG/NSA/NIST
+// transitional client-key strength floor (D35): ECDSA P-384/P-521 or RSA >= 3072.
+// Deprecated 128-bit curves (P-256, Ed25519), DSA, and RSA < 3072 are rejected.
+func ValidateClientPublicKey(pub crypto.PublicKey) error {
+	switch k := pub.(type) {
+	case *ecdsa.PublicKey:
+		if k.Curve == elliptic.P384() || k.Curve == elliptic.P521() {
+			return nil
+		}
+		return fmt.Errorf("client ECDSA curve %s not permitted; require P-384 or P-521", k.Curve.Params().Name)
+	case *rsa.PublicKey:
+		if k.N.BitLen() >= 3072 {
+			return nil
+		}
+		return fmt.Errorf("client RSA key size %d bits not permitted; require >= 3072 bits", k.N.BitLen())
+	case ed25519.PublicKey:
+		return errors.New("client Ed25519 key not permitted under strong-key policy; require ECDSA P-384/P-521 or RSA >= 3072")
+	default:
+		return fmt.Errorf("client public key type %T not permitted; require ECDSA P-384/P-521 or RSA >= 3072", pub)
+	}
+}
+
 // Authenticator authenticates reporters via Mode 1 (pinned SPKI) or Mode 2
 // (external CA URI SAN / SPIFFE) and serves POST /v2/enrol and POST /v2/rotate.
 type Authenticator struct {
-	Store       *store.Store
-	Clock       clock.Clock
-	Mode2       *Mode2Config
-	RotationTTL time.Duration
+	Store          *store.Store
+	Clock          clock.Clock
+	Mode2          *Mode2Config
+	RotationTTL    time.Duration
+	RejectWeakKeys bool // when true, rejects weak client keys on enrol, Mode 2, and rotation promotion (D35)
 
 	enrolIPRL    *rateLimiter
 	enrolTokenRL *rateLimiter
@@ -121,7 +149,11 @@ func (a *Authenticator) AuthenticateReporter(r *http.Request) (reporterID string
 	now := a.Clock.Now()
 
 	// Mode 1: pinned SPKI (active or unexpired pending rotation pin).
-	rep, err := a.Store.AuthenticateSPKI(spki, now.Unix())
+	// Under RejectWeakKeys, existing legacy active pins still authenticate so
+	// they can call POST /v2/rotate to upgrade, but weak pending pins are never promoted.
+	keyErr := ValidateClientPublicKey(leaf.PublicKey)
+	allowPending := !a.RejectWeakKeys || keyErr == nil
+	rep, err := a.Store.AuthenticateSPKIWithPolicy(spki, now.Unix(), allowPending)
 	if err == nil {
 		return rep, spki, nil
 	}
@@ -131,6 +163,9 @@ func (a *Authenticator) AuthenticateReporter(r *http.Request) (reporterID string
 
 	// Mode 2: external CA with RFC 4151 tag URI SAN or mapped SPIFFE ID.
 	if a.Mode2 != nil && a.Mode2.ClientCAs != nil {
+		if a.RejectWeakKeys && keyErr != nil {
+			return "", spki, keyErr
+		}
 		intermediates := x509.NewCertPool()
 		for _, ic := range r.TLS.PeerCertificates[1:] {
 			intermediates.AddCert(ic)
@@ -213,6 +248,13 @@ func (a *Authenticator) EnrolHandler(w http.ResponseWriter, r *http.Request) {
 	if !a.enrolTokenRL.Allow(tokHash) {
 		http.Error(w, "token enrolment rate limit exceeded", http.StatusTooManyRequests)
 		return
+	}
+
+	if a.RejectWeakKeys {
+		if err := ValidateClientPublicKey(r.TLS.PeerCertificates[0].PublicKey); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 	}
 
 	spki := CertSPKI(r.TLS.PeerCertificates[0])

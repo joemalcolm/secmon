@@ -1705,7 +1705,7 @@ signals, or degrade availability or alerting for the rest of the fleet.
 | D32 | 2026-12-28 | Server plane layout: `-ingress-listen :8443` (direct mTLS write-only), `-read-listen 127.0.0.1:8080` (read/UI/MCP), and Admin plane via local CLI over a `0600` Unix domain socket (`secmon-server admin …`) (§7.4, §7.5). |
 | D33 | 2026-12-28 | Initial fleet & vulnerability matching priority: Debian (`dpkg`/OSV), Node (`npm`/OSV), Go (`golang`/OSV), FreeBSD (`pkg`/VuXML), and SmartOS (`pkgsrc`/`pkg-vulnerabilities`) (§1.2, §11). |
 | D34 | 2026-12-28 | Canary return path confirmed: query-out (Axiom adapter first) as primary, syslog-in (ring-buffered) as default without a queryable store, and local check as diagnostic (§10). |
-| D35 | 2026-12-31 | Post-quantum transport & key transition (per Dec 30, 2026 USG/NSA/CISA/NIST joint statement): reporter mTLS ingress & agent require TLS 1.3 with hybrid ML-KEM key exchange (`SecP384r1MLKEM1024`, no classical-only or 128-bit curve downgrade) and generate ECDSA P-384 client keys (SPKI pinning remains algorithm-agile for zero-downtime rotation via `POST /v2/rotate`) (§7.1, §7.4). |
+| D35 | 2026-12-31 | Post-quantum transport & key transition (per Dec 30, 2026 USG/NSA/CISA/NIST joint statement): reporter mTLS ingress & agent require TLS 1.3 with hybrid ML-KEM key exchange (`SecP384r1MLKEM1024`, no classical-only or 128-bit curve downgrade) and generate ECDSA P-384 client keys (2-year lifetime, `secmon-agent rotate` + `rotate_every` auto-rotation); server `-reject-weak-keys` (default `true`) rejects Ed25519/P-256/RSA<3072 on new enrolments, Mode 2, and rotation promotion while allowing already-pinned legacy keys to rotate upward via `POST /v2/rotate` (§7.1, §7.4). |
 
 ## 18. Implementation status
 

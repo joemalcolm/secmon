@@ -69,8 +69,12 @@ Generate an ECDSA P-384 server certificate (recommended per [SPEC.md §7.4 / D35
 # Inspect a single collector locally
 ./bin/secmon-agent run-collector --pretty collectors/linux/20-os
 
-# Run against secmon-server (enrols on first run if enrol token is supplied)
+# Run against secmon-server (enrols on first run if enrol token is supplied;
+# set rotate_every = "90d" in agent.toml for automatic ECDSA P-384 key rotation)
 ./bin/secmon-agent -config /etc/secmon/agent.toml
+
+# Manually rotate the agent's mTLS keypair (crash-safe 2-phase POST /v2/rotate)
+./bin/secmon-agent rotate -config /etc/secmon/agent.toml
 
 # Install or upgrade secmon-agent & collectors from GitHub Releases (verifies SHA256SUMS, preserves keys/state)
 ./scripts/upgrade-agent.sh --version latest

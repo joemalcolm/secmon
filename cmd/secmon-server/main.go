@@ -76,6 +76,7 @@ func runServer(args []string, stderr io.Writer) error {
 	tlsCertFile := fs.String("tls-cert", "", "server TLS certificate PEM for mTLS ingress")
 	tlsKeyFile := fs.String("tls-key", "", "server TLS private key PEM for mTLS ingress")
 	clientCAFile := fs.String("client-ca", "", "optional Mode 2 external CA PEM for client certificates")
+	rejectWeakKeys := fs.Bool("reject-weak-keys", true, "reject Ed25519/P-256/RSA<3072 client keys on enrol, Mode 2, and rotation promotion (D35)")
 	syslogUDP := fs.String("syslog-udp", "", "optional UDP syslog canary listener (e.g. 127.0.0.1:5514)")
 	syslogTCP := fs.String("syslog-tcp", "", "optional TCP syslog canary listener (RFC 6587)")
 	syslogTLS := fs.String("syslog-tls", "", "optional TLS syslog canary listener (RFC 5425)")
@@ -129,6 +130,7 @@ func runServer(args []string, stderr io.Writer) error {
 	syslogSrv := canary.NewSyslogServer(canaryRec, clk)
 
 	au := auth.NewAuthenticator(st, clk, mode2)
+	au.RejectWeakKeys = *rejectWeakKeys
 	gate := api.NewReporterGate(clk, 0, 0)
 	advDB := vuln.NewAdvisoryDB()
 	vulnEng := &vuln.Engine{Store: st, DB: advDB, Policy: polMgr, Clock: clk}

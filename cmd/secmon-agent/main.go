@@ -68,6 +68,12 @@ func run(argv0 string, args []string, selfExe string, stdin io.Reader, stdout, s
 				return 1
 			}
 			return 0
+		case "rotate":
+			if err := runRotateCmd(args[1:], stdout, stderr); err != nil {
+				fmt.Fprintf(stderr, "secmon-agent rotate: %v\n", err)
+				return 1
+			}
+			return 0
 		case "version":
 			fmt.Fprintln(stdout, agentVersion)
 			return 0
@@ -93,6 +99,7 @@ func runAgent(args []string, selfExe string, stdout, stderr io.Writer) error {
 	stateDir := fs.String("state-dir", "", "per-collector state root directory")
 	enrolToken := fs.String("enrol-token-file", "", "path to enrolment token file")
 	interval := fs.Duration("interval", -1, "collection interval (0 runs once)")
+	rotateEvery := fs.String("rotate-every", "", "automatic mTLS key rotation interval (e.g. 90d, 2160h; 0 disables)")
 	timeout := fs.Duration("collector-timeout", 0, "per-collector timeout")
 	sandbox := fs.String("sandbox", "", "collector sandbox mode: auto|require|off")
 	dryRun := fs.Bool("dry-run", false, "print snapshots to stdout without pushing or mutating seq")
@@ -135,6 +142,13 @@ func runAgent(args []string, selfExe string, stdout, stderr io.Writer) error {
 	if *interval >= 0 {
 		cfg.Interval = Duration{*interval}
 	}
+	if *rotateEvery != "" {
+		var d Duration
+		if err := d.UnmarshalText([]byte(*rotateEvery)); err != nil {
+			return fmt.Errorf("invalid -rotate-every %q: %w", *rotateEvery, err)
+		}
+		cfg.RotateEvery = d
+	}
 	if *timeout > 0 {
 		cfg.CollectorTimeout = Duration{*timeout}
 	}
@@ -156,9 +170,10 @@ func runAgent(args []string, selfExe string, stdout, stderr io.Writer) error {
 		Stderr:  stderr,
 	}
 
+	var id *AgentIdentity
 	var client *Client
 	if !cfg.DryRun {
-		id, err := LoadOrCreateIdentity(cfg.PrivateDir, clk.Now())
+		id, err = LoadOrCreateIdentity(cfg.PrivateDir, clk.Now())
 		if err != nil {
 			return err
 		}
@@ -170,6 +185,17 @@ func runAgent(args []string, selfExe string, stdout, stderr io.Writer) error {
 
 	ctx := context.Background()
 	for {
+		if !cfg.DryRun && NeedsRotation(id, cfg.RotateEvery.Duration, clk.Now()) {
+			oldSPKI := id.SPKI
+			newID, newClient, rErr := RotateIdentity(ctx, cfg, client, clk.Now())
+			if rErr != nil {
+				fmt.Fprintf(stderr, "automatic key rotation failed (will retry next cycle): %v\n", rErr)
+			} else {
+				id = newID
+				client = newClient
+				fmt.Fprintf(stderr, "rotated agent mTLS key: %s -> %s\n", oldSPKI[:12], id.SPKI[:12])
+			}
+		}
 		if err := runCycle(ctx, cfg, runner, client, stdout, stderr); err != nil {
 			if cfg.Interval.Duration == 0 {
 				return err
@@ -239,4 +265,66 @@ func runCycle(ctx context.Context, cfg Config, runner *Runner, client *Client, s
 		}
 	}
 	return firstErr
+}
+
+func runRotateCmd(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("rotate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	cfgPath := fs.String("config", "", "TOML configuration file")
+	server := fs.String("server", "", "secmon-server ingress URL")
+	serverCA := fs.String("server-ca", "", "optional server CA PEM path")
+	serverSPKI := fs.String("server-spki", "", "optional pinned server SPKI SHA-256")
+	privateDir := fs.String("private-dir", "", "agent-private directory (0700: key, cert)")
+	stateDir := fs.String("state-dir", "", "per-collector state root directory")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	var cfg Config
+	var err error
+	if *cfgPath != "" {
+		cfg, err = LoadConfig(*cfgPath)
+		if err != nil {
+			return err
+		}
+	} else {
+		cfg = defaultConfig()
+	}
+	if *server != "" {
+		cfg.Server = *server
+	}
+	if *serverCA != "" {
+		cfg.ServerCA = *serverCA
+	}
+	if *serverSPKI != "" {
+		cfg.ServerSPKI = *serverSPKI
+	}
+	if *privateDir != "" {
+		cfg.PrivateDir = *privateDir
+	}
+	if *stateDir != "" {
+		cfg.StateDir = *stateDir
+	}
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
+
+	now := time.Now().UTC()
+	curID, err := LoadOrCreateIdentity(cfg.PrivateDir, now)
+	if err != nil {
+		return err
+	}
+	curClient, err := NewClient(cfg, curID)
+	if err != nil {
+		return err
+	}
+	newID, _, err := RotateIdentity(context.Background(), cfg, curClient, now)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(stdout).Encode(map[string]string{
+		"old_spki": curID.SPKI,
+		"new_spki": newID.SPKI,
+		"status":   "rotated_pending_server_promotion",
+	})
 }

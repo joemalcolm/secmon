@@ -30,6 +30,10 @@ type AgentIdentity struct {
 	CertPEM []byte
 }
 
+// DefaultCertLifetime is the validity period of newly generated self-signed
+// Mode 1 agent certificates (2 years; pair with rotate_every = "90d", D35).
+const DefaultCertLifetime = 2 * 365 * 24 * time.Hour
+
 // LoadOrCreateIdentity loads the mTLS private key and self-signed X.509 cert from
 // privateDir (creating privateDir 0700 and generating a fresh ECDSA P-384 key pair on first start).
 func LoadOrCreateIdentity(privateDir string, now time.Time) (*AgentIdentity, error) {
@@ -48,7 +52,10 @@ func LoadOrCreateIdentity(privateDir string, now time.Time) (*AgentIdentity, err
 			return nil, err
 		}
 	}
+	return loadIdentityFiles(keyPath, certPath)
+}
 
+func loadIdentityFiles(keyPath, certPath string) (*AgentIdentity, error) {
 	certPEM, err := os.ReadFile(certPath)
 	if err != nil {
 		return nil, fmt.Errorf("read cert: %w", err)
@@ -74,6 +81,53 @@ func LoadOrCreateIdentity(privateDir string, now time.Time) (*AgentIdentity, err
 	}, nil
 }
 
+// StagePendingIdentity generates (or reuses an existing) ECDSA P-384 keypair in
+// privateDir/key.pending.pem & cert.pending.pem without disturbing the active key.
+func StagePendingIdentity(privateDir string, now time.Time) (*AgentIdentity, error) {
+	if err := os.MkdirAll(privateDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create private dir: %w", err)
+	}
+	keyPath := filepath.Join(privateDir, "key.pending.pem")
+	certPath := filepath.Join(privateDir, "cert.pending.pem")
+	if _, err := os.Stat(keyPath); os.IsNotExist(err) {
+		if err := generateSelfSignedECDSAP384(keyPath, certPath, now); err != nil {
+			return nil, err
+		}
+	}
+	return loadIdentityFiles(keyPath, certPath)
+}
+
+// CommitPendingIdentity atomically promotes key.pending.pem & cert.pending.pem
+// to active key.pem & cert.pem after the server acknowledges POST /v2/rotate.
+func CommitPendingIdentity(privateDir string) (*AgentIdentity, error) {
+	pendingKey := filepath.Join(privateDir, "key.pending.pem")
+	pendingCert := filepath.Join(privateDir, "cert.pending.pem")
+	activeKey := filepath.Join(privateDir, "key.pem")
+	activeCert := filepath.Join(privateDir, "cert.pem")
+	if err := os.Rename(pendingKey, activeKey); err != nil {
+		return nil, fmt.Errorf("commit rotated key: %w", err)
+	}
+	if err := os.Rename(pendingCert, activeCert); err != nil {
+		return nil, fmt.Errorf("commit rotated cert: %w", err)
+	}
+	return loadIdentityFiles(activeKey, activeCert)
+}
+
+// NeedsRotation reports whether id should be rotated based on rotateEvery or
+// approaching certificate expiry (within 30 days of NotAfter).
+func NeedsRotation(id *AgentIdentity, rotateEvery time.Duration, now time.Time) bool {
+	if id == nil || id.Cert.Leaf == nil {
+		return false
+	}
+	if rotateEvery > 0 && now.Sub(id.Cert.Leaf.NotBefore) >= rotateEvery {
+		return true
+	}
+	if now.Add(30 * 24 * time.Hour).After(id.Cert.Leaf.NotAfter) {
+		return true
+	}
+	return false
+}
+
 func generateSelfSignedECDSAP384(keyPath, certPath string, now time.Time) error {
 	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
@@ -87,7 +141,7 @@ func generateSelfSignedECDSAP384(keyPath, certPath string, now time.Time) error 
 		SerialNumber:          serial,
 		Subject:               pkix.Name{CommonName: "secmon-reporter"},
 		NotBefore:             now.Add(-5 * time.Minute),
-		NotAfter:              now.Add(10 * 365 * 24 * time.Hour),
+		NotAfter:              now.Add(DefaultCertLifetime),
 		KeyUsage:              x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 		BasicConstraintsValid: true,

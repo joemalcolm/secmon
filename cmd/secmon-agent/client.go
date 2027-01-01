@@ -148,6 +148,54 @@ func (c *Client) EnrolIfNeeded(ctx context.Context, cfg Config, assetID string) 
 	return nil
 }
 
+// RequestRotation calls POST /v2/rotate {"new_spki":"..."} authenticated with
+// the current client certificate (§7.1).
+func (c *Client) RequestRotation(ctx context.Context, newSPKI string) error {
+	payload, err := json.Marshal(map[string]string{"new_spki": newSPKI})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/v2/rotate", bytes.NewReader(payload))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return fmt.Errorf("rotate request: %w", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("rotate failed: %s: %s", resp.Status, strings.TrimSpace(string(body)))
+	}
+	return nil
+}
+
+// RotateIdentity performs crash-safe 2-phase Mode 1 key rotation (§7.1, D35):
+//  1. Generates (or reuses) a pending ECDSA P-384 keypair in private_dir.
+//  2. Registers new_spki on the server via POST /v2/rotate using curClient.
+//  3. Atomically commits the new keypair locally and returns a fresh Client
+//     so the next snapshot connects with the new key and retires the old pin.
+func RotateIdentity(ctx context.Context, cfg Config, curClient *Client, now time.Time) (*AgentIdentity, *Client, error) {
+	pending, err := StagePendingIdentity(cfg.PrivateDir, now)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := curClient.RequestRotation(ctx, pending.SPKI); err != nil {
+		return nil, nil, err
+	}
+	committed, err := CommitPendingIdentity(cfg.PrivateDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	nextClient, err := NewClient(cfg, committed)
+	if err != nil {
+		return nil, nil, err
+	}
+	return committed, nextClient, nil
+}
+
 // PushSnapshot sends snap to POST /v2/snapshot, omitting server-acknowledged
 // lists (§6.3), resending requested lists on 409, and retrying on 429/5xx/network
 // errors with exponential backoff capped at maxBackoff (§6.5).

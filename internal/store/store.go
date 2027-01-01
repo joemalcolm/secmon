@@ -468,10 +468,17 @@ func (s *Store) EnrolReporter(tokenHash, assetID, spki, remoteAddr string, now i
 	return isReenrol, tx.Commit()
 }
 
-// AuthenticateSPKI looks up a Mode 1 client SPKI pin. If it matches a valid,
-// unexpired pending rotation pin, it promotes the pending pin to active,
-// removes the old pin, and emits reporter_key_rotated (active:<spki>) (§7.1).
+// AuthenticateSPKI looks up a Mode 1 client SPKI pin, promoting a matching
+// unexpired pending rotation pin to active (§7.1).
 func (s *Store) AuthenticateSPKI(spki string, now int64) (string, error) {
+	return s.AuthenticateSPKIWithPolicy(spki, now, true)
+}
+
+// AuthenticateSPKIWithPolicy looks up a Mode 1 client SPKI pin. When
+// allowPendingPromotion is false (e.g. a weak client key rejected by D35
+// policy), existing active pins still authenticate so legacy reporters can
+// rotate to a stronger key, but pending weak keys are never promoted.
+func (s *Store) AuthenticateSPKIWithPolicy(spki string, now int64, allowPendingPromotion bool) (string, error) {
 	// Fast read path for active pin.
 	var reporter string
 	err := s.db.QueryRow(`SELECT reporter FROM reporter_pins WHERE spki = ?`, spki).Scan(&reporter)
@@ -480,6 +487,9 @@ func (s *Store) AuthenticateSPKI(spki string, now int64) (string, error) {
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return "", err
+	}
+	if !allowPendingPromotion {
+		return "", ErrNotFound
 	}
 
 	// Check pending rotation pin under write lock and promote atomically.

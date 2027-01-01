@@ -12,7 +12,7 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// Duration wraps time.Duration for TOML decoding (e.g. "5m", "30s").
+// Duration wraps time.Duration for TOML decoding (e.g. "5m", "30s", "90d").
 type Duration struct{ time.Duration }
 
 func (d *Duration) UnmarshalText(b []byte) error {
@@ -21,12 +21,23 @@ func (d *Duration) UnmarshalText(b []byte) error {
 		d.Duration = 0
 		return nil
 	}
-	v, err := time.ParseDuration(s)
+	v, err := parseExtendedDuration(s)
 	if err != nil {
 		return err
 	}
 	d.Duration = v
 	return nil
+}
+
+func parseExtendedDuration(s string) (time.Duration, error) {
+	if daysStr, ok := strings.CutSuffix(s, "d"); ok {
+		var days float64
+		if _, err := fmt.Sscanf(daysStr, "%f", &days); err != nil {
+			return 0, fmt.Errorf("invalid day duration %q", s)
+		}
+		return time.Duration(days * float64(24*time.Hour)), nil
+	}
+	return time.ParseDuration(s)
 }
 
 // SubjectConfig configures one subject collected by this agent (§6.2).
@@ -43,6 +54,7 @@ type Config struct {
 	StateDir         string                   `toml:"state_dir"`
 	Interval         Duration                 `toml:"interval"`
 	CollectorTimeout Duration                 `toml:"collector_timeout"`
+	RotateEvery      Duration                 `toml:"rotate_every"`
 	EnrolTokenFile   string                   `toml:"enrol_token_file"`
 	EnrolTokenKeep   bool                     `toml:"enrol_token_keep"`
 	Sandbox          string                   `toml:"sandbox"` // auto | require | off
@@ -101,6 +113,9 @@ func LoadConfig(path string) (Config, error) {
 	if meta.IsDefined("collector_timeout") {
 		cfg.CollectorTimeout = parsed.CollectorTimeout
 	}
+	if meta.IsDefined("rotate_every") {
+		cfg.RotateEvery = parsed.RotateEvery
+	}
 	if parsed.EnrolTokenFile != "" {
 		cfg.EnrolTokenFile = parsed.EnrolTokenFile
 	}
@@ -140,6 +155,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Interval.Duration < 0 {
 		return errors.New("interval must be >= 0")
+	}
+	if c.RotateEvery.Duration < 0 {
+		return errors.New("rotate_every must be >= 0")
 	}
 	switch c.Sandbox {
 	case "", "auto", "require", "off":

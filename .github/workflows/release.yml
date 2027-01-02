@@ -86,9 +86,9 @@ jobs:
           build_bundle freebsd arm64 no
           build_bundle illumos amd64 no
 
-          (cd dist && sha256sum secmon_*.tar.gz > SHA256SUMS)
+          (cd dist && sha384sum secmon_*.tar.gz > SHA384SUMS)
           ls -lh dist/
-          cat dist/SHA256SUMS
+          cat dist/SHA384SUMS
 
       - name: Attest SLSA build provenance (public repos)
         if: ${{ github.event.repository.private == false }}
@@ -96,7 +96,7 @@ jobs:
         with:
           subject-path: |
             dist/secmon_*.tar.gz
-            dist/SHA256SUMS
+            dist/SHA384SUMS
 
       - name: Create GitHub Release
         env:
@@ -110,7 +110,7 @@ jobs:
           esac
           gh release create "$TAG" \
             dist/secmon_*.tar.gz \
-            dist/SHA256SUMS \
+            dist/SHA384SUMS \
             --title "secmon $TAG" \
             --generate-notes \
             --verify-tag \

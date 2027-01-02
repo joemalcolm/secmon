@@ -51,7 +51,7 @@ func makeSnapWithCanary(id string, seq uint64, now time.Time, pkgHash string, pu
 		}},
 		"30-packages": {Status: "ok", KV: map[string]string{
 			"pkg.manager":          "dpkg",
-			"pkg.inventory.sha256": pkgHash,
+			"pkg.inventory.sha384": pkgHash,
 			"pkg.inventory.count":  "1",
 		}},
 		"agent": {Status: "ok", KV: map[string]string{

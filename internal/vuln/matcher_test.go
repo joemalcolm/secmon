@@ -111,13 +111,13 @@ func makeInvSnap(id string, seq uint64, now time.Time, pkgPURLs, depPURLs, audit
 		h, _ := jcs.HashStringSlice(pkgPURLs)
 		kv := map[string]string{
 			"pkg.manager":          "dpkg",
-			"pkg.inventory.sha256": h,
+			"pkg.inventory.sha384": h,
 			"pkg.inventory.count":  fmt.Sprintf("%d", len(pkgPURLs)),
 		}
 		lists[h] = pkgPURLs
 		if auditItems != nil {
 			ah, _ := jcs.HashStringSlice(auditItems)
-			kv["pkg.audit.sha256"] = ah
+			kv["pkg.audit.sha384"] = ah
 			kv["pkg.audit.count"] = fmt.Sprintf("%d", len(auditItems))
 			lists[ah] = auditItems
 		}
@@ -126,7 +126,7 @@ func makeInvSnap(id string, seq uint64, now time.Time, pkgPURLs, depPURLs, audit
 	if depPURLs != nil {
 		dh, _ := jcs.HashStringSlice(depPURLs)
 		cols["50-deps"] = proto.CollectorResult{Status: "ok", KV: map[string]string{
-			"app.deps.sha256": dh,
+			"app.deps.sha384": dh,
 			"app.deps.count":  fmt.Sprintf("%d", len(depPURLs)),
 		}}
 		lists[dh] = depPURLs

@@ -121,7 +121,7 @@ func TestIngressHandler_409Dedup403And429OverMTLS(t *testing.T) {
 		Seq:         1,
 		CollectedAt: now.Unix(),
 		Collectors: map[string]proto.CollectorResult{
-			"00-identity": {Status: "ok", KV: map[string]string{"asset.id": "linux:dmi:h1", "pkg.inventory.sha256": h, "pkg.inventory.count": "1"}},
+			"00-identity": {Status: "ok", KV: map[string]string{"asset.id": "linux:dmi:h1", "pkg.inventory.sha384": h, "pkg.inventory.count": "1"}},
 		},
 	}
 	code, body := postSnap(s1)

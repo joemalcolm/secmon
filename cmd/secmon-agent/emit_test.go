@@ -86,7 +86,7 @@ func TestRunEmit_KVAndList(t *testing.T) {
 	if parsed.KV["dns.aaaa.count"] != "0" {
 		t.Fatalf("dns.aaaa.count = %q", parsed.KV["dns.aaaa.count"])
 	}
-	auditItems := parsed.Lists[parsed.KV["pkg.audit.sha256"]]
+	auditItems := parsed.Lists[parsed.KV["pkg.audit.sha384"]]
 	if len(auditItems) != 2 || auditItems[0] != "line1\nline2" {
 		t.Fatalf("unexpected pkg.audit list: %#v", auditItems)
 	}

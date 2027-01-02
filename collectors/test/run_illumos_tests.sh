@@ -38,7 +38,7 @@ run_col() {
 mk_bin() {
 	_d=$1
 	mkdir -p "$_d"
-	for t in awk sort sed tr grep cat head basename od sha256sum cksum mv mkdir rm printf; do
+	for t in awk sort sed tr grep cat head basename od sha384sum cksum mv mkdir rm printf; do
 		p=$(command -v "$t" || true)
 		[ -n "$p" ] && ln -sf "$p" "$_d/$t"
 	done

@@ -17,7 +17,7 @@ type failReader struct{}
 func (failReader) Read([]byte) (int, error) { return 0, errors.New("read fault") }
 
 func TestValidKey(t *testing.T) {
-	valid := []string{"a", "0", "os.version", "pkg.inventory.sha256", "sync.cisa-kev.last_success", strings.Repeat("a", MaxKeyBytes)}
+	valid := []string{"a", "0", "os.version", "pkg.inventory.sha384", "sync.cisa-kev.last_success", strings.Repeat("a", MaxKeyBytes)}
 	for _, k := range valid {
 		if !ValidKey(k) {
 			t.Errorf("ValidKey(%q) = false, want true", k)
@@ -98,8 +98,8 @@ func TestParseCollectorOutput_Valid(t *testing.T) {
 		t.Fatalf("os.version = %q", out.KV["os.version"])
 	}
 	wantHash, _ := jcs.HashStringSlice(purls)
-	if out.KV["pkg.inventory.sha256"] != wantHash {
-		t.Fatalf("sha256 = %q, want %q", out.KV["pkg.inventory.sha256"], wantHash)
+	if out.KV["pkg.inventory.sha384"] != wantHash {
+		t.Fatalf("sha384 = %q, want %q", out.KV["pkg.inventory.sha384"], wantHash)
 	}
 	if out.KV["pkg.inventory.count"] != "2" {
 		t.Fatalf("count = %q, want 2", out.KV["pkg.inventory.count"])
@@ -151,7 +151,7 @@ func TestParseCollectorOutput_Rejections(t *testing.T) {
 		{"trailing garbage", "{\"k\":\"a\",\"v\":\"1\"} {}\n"},
 		{"scalar too long", fmt.Sprintf("{\"k\":\"a\",\"v\":%q}\n", strings.Repeat("x", MaxScalarBytes+1))},
 		{"non-string in list", "{\"k\":\"a\",\"list\":[1]}\n"},
-		{"collision with sha256", "{\"k\":\"p.sha256\",\"v\":\"x\"}\n{\"k\":\"p\",\"list\":[\"a\"]}\n"},
+		{"collision with sha384", "{\"k\":\"p.sha384\",\"v\":\"x\"}\n{\"k\":\"p\",\"list\":[\"a\"]}\n"},
 		{"collision with count", "{\"k\":\"p\",\"list\":[\"a\"]}\n{\"k\":\"p.count\",\"v\":\"1\"}\n"},
 		{"unescaped control tab", "{\"k\":\"a\",\"v\":\"x\ty\"}\n"},
 		{"bad escape", "{\"k\":\"a\",\"v\":\"\\x20\"}\n"},
@@ -254,7 +254,7 @@ func TestDecodeSnapshot_ValidAndInvalid(t *testing.T) {
   "collected_at": 1792244539,
   "collectors": {
     "00-identity": { "status": "ok", "ms": 14, "kv": { "asset.id": "linux:dmi:4c4c4544-0042-3510-8051-b4c04f4e3732", "asset.kind": "vm" } },
-    "30-packages": { "status": "ok", "ms": 180, "kv": { "pkg.manager": "dpkg", "pkg.inventory.sha256": %q, "pkg.inventory.count": "1" } },
+    "30-packages": { "status": "ok", "ms": 180, "kv": { "pkg.manager": "dpkg", "pkg.inventory.sha384": %q, "pkg.inventory.count": "1" } },
     "40-logging":  { "status": "error", "ms": 900, "error": "timeout", "kv": {} }
   },
   "lists": { %q: [%q] }
@@ -281,7 +281,7 @@ func TestDecodeSnapshot_ValidAndInvalid(t *testing.T) {
 		{"missing asset.id", `{"proto":2,"asset_id":"linux:dmi:abc","seq":1,"collected_at":1,"collectors":{"00-identity":{"status":"ok","kv":{"asset.kind":"vm"}}}}`},
 		{"failed collector with kv", `{"proto":2,"asset_id":"linux:dmi:abc","seq":1,"collected_at":1,"collectors":{"00-identity":{"status":"ok","kv":{"asset.id":"linux:dmi:abc"}},"bad":{"status":"error","error":"boom","kv":{"a":"1"}}}}`},
 		{"unreferenced list", fmt.Sprintf(`{"proto":2,"asset_id":"linux:dmi:abc","seq":1,"collected_at":1,"collectors":{"00-identity":{"status":"ok","kv":{"asset.id":"linux:dmi:abc"}}},"lists":{%q:[%q]}}`, h, purls[0])},
-		{"hash mismatch", fmt.Sprintf(`{"proto":2,"asset_id":"linux:dmi:abc","seq":1,"collected_at":1,"collectors":{"00-identity":{"status":"ok","kv":{"asset.id":"linux:dmi:abc","pkg.inventory.sha256":%q}}},"lists":{%q:["tampered"]}}`, h, h)},
+		{"hash mismatch", fmt.Sprintf(`{"proto":2,"asset_id":"linux:dmi:abc","seq":1,"collected_at":1,"collectors":{"00-identity":{"status":"ok","kv":{"asset.id":"linux:dmi:abc","pkg.inventory.sha384":%q}}},"lists":{%q:["tampered"]}}`, h, h)},
 		{"error string > 512", fmt.Sprintf(`{"proto":2,"asset_id":"linux:dmi:abc","seq":1,"collected_at":1,"collectors":{"00-identity":{"status":"ok","kv":{"asset.id":"linux:dmi:abc"}},"bad":{"status":"error","error":%q,"kv":{}}}}`, strings.Repeat("e", MaxCollectorErrorBytes+1))},
 		{"trailing garbage", good + " null"},
 	}
@@ -455,8 +455,8 @@ func TestProto_MalformedAndBoundaryPaths(t *testing.T) {
 		t.Error("expected invalid list hash error")
 	}
 	s9 := validSnap()
-	s9.Collectors["00-identity"].KV["x.sha256"] = strings.Repeat("a", 64)
-	s9.Lists = map[string][]string{strings.Repeat("a", 64): {"has\x00nul"}}
+	s9.Collectors["00-identity"].KV["x.sha384"] = strings.Repeat("a", 96)
+	s9.Lists = map[string][]string{strings.Repeat("a", 96): {"has\x00nul"}}
 	if err := ValidateSnapshot(s9); err == nil {
 		t.Error("expected invalid list element error")
 	}
@@ -474,10 +474,10 @@ func TestProto_MalformedAndBoundaryPaths(t *testing.T) {
 	}
 
 	// ValidHash edge cases.
-	if !ValidHash(strings.Repeat("0", 32) + strings.Repeat("f", 32)) {
-		t.Error("expected ValidHash true for 64 lowercase hex")
+	if !ValidHash(strings.Repeat("0", 48) + strings.Repeat("f", 48)) {
+		t.Error("expected ValidHash true for 96 lowercase hex")
 	}
-	if ValidHash(strings.Repeat("A", 64)) || ValidHash("short") {
+	if ValidHash(strings.Repeat("A", 96)) || ValidHash(strings.Repeat("a", 64)) || ValidHash("short") {
 		t.Error("expected ValidHash false for uppercase/short")
 	}
 
@@ -523,7 +523,7 @@ func TestDecodeSnapshot_DifferentialAgainstStdlibJSON(t *testing.T) {
 		CollectedAt: 1798459200,
 		Collectors: map[string]CollectorResult{
 			"00-identity": {Status: "ok", Ms: 12, KV: map[string]string{"asset.id": "linux:dmi:4c4c4544-0042-3510-8051-b4c04f4e3732", "host.name": "web-01"}},
-			"30-packages": {Status: "ok", Ms: 85, KV: map[string]string{"pkg.inventory.sha256": h, "pkg.inventory.count": "2"}},
+			"30-packages": {Status: "ok", Ms: 85, KV: map[string]string{"pkg.inventory.sha384": h, "pkg.inventory.count": "2"}},
 			"40-logging":  {Status: "error", Ms: 30000, Error: "timeout <30s>", KV: map[string]string{}},
 		},
 		Lists: map[string][]string{h: items},

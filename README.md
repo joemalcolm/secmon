@@ -19,7 +19,7 @@ collectors (sh / JSONL) ─▶ secmon-agent (Landlock) ──mTLS──▶ secmo
 
 ## Features
 
-- **Strict 3-plane isolation & post-quantum mTLS:** direct **TLS 1.3** write-only ingress (`POST /v2/enrol`, `/v2/rotate`, `/v2/snapshot`, `/v2/canary`) enforcing CNSA 2.0-aligned hybrid post-quantum key exchange (`SecP384r1MLKEM1024`, no classical-only downgrade) with **ECDSA P-384** SPKI-pinned agent keys; group-scoped read-only API/UI/MCP plane; and local `0600` Unix socket admin plane (`secmon-server admin ...`).
+- **Strict 3-plane isolation & post-quantum mTLS:** direct **TLS 1.3** write-only ingress (`POST /v2/enrol`, `/v2/rotate`, `/v2/snapshot`, `/v2/canary`) enforcing CNSA 2.0-aligned hybrid post-quantum key exchange (`SecP384r1MLKEM1024`, no classical-only downgrade) with **ECDSA P-384** SHA-384-SPKI-pinned agent keys; group-scoped read-only API/UI/MCP plane; and local `0600` Unix socket admin plane (`secmon-server admin ...`).
 - **Fail-closed collectors:** JSON Lines via `$SECMON_EMIT` (`secmon-agent emit`), rootless Linux Landlock sandboxing isolating collector child processes from `private_dir`, and platform collectors for **Linux**, **FreeBSD**, **illumos / SmartOS**, and **services**.
 - **Base OS End-of-Support (EOL) tracking:** syncs `endoflife.date` feeds with server-authoritative `asset.support_tier` (`standard`, `lts`, `esm`, `elts`, `eus`) and `/etc/os-release` `SUPPORT_END` fallback, emitting `os_eol_soon` (default 90-day lead) and `os_eol`.
 - **Normalized CVE & vulnerability matching:** async matching against OSV (`Debian`, `Ubuntu`, `npm`, `Go`), FreeBSD VuXML, SmartOS `pkgsrc`, and CISA KEV with CVSS v4.0/v3.1 scoring, OpenVEX triage, and deduplicated CVE sets per asset or per CVE.
@@ -76,7 +76,7 @@ Generate an ECDSA P-384 server certificate (recommended per [SPEC.md §7.4 / D35
 # Manually rotate the agent's mTLS keypair (crash-safe 2-phase POST /v2/rotate)
 ./bin/secmon-agent rotate -config /etc/secmon/agent.toml
 
-# Install or upgrade secmon-agent & collectors from GitHub Releases (verifies SHA256SUMS, preserves keys/state)
+# Install or upgrade secmon-agent & collectors from GitHub Releases (verifies SHA384SUMS, preserves keys/state)
 ./scripts/upgrade-agent.sh --version latest
 ```
 
@@ -105,5 +105,5 @@ Releases are automated via GitHub Actions ([.github/workflows/release.yml](.gith
 3. GitHub Actions automatically:
    - Re-runs the full test gate (`go vet`, `-race` tests, `TS` security, `TR` E2E & load benchmark, and Linux/FreeBSD/illumos collector fixtures).
    - Cross-compiles reproducible `CGO_ENABLED=0` archives for `linux/{amd64,arm64}`, `freebsd/{amd64,arm64}`, and `illumos/amd64` with the tag stamped into `version`.
-   - Generates `SHA256SUMS` and SLSA build provenance attestations (`gh attestation verify`).
+   - Generates `SHA384SUMS` and SLSA build provenance attestations (`gh attestation verify`).
    - Publishes the GitHub Release with auto-generated release notes (pre-release tags like `v0.2.0-rc1` are flagged as pre-releases automatically).

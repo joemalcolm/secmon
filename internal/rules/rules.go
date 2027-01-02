@@ -107,7 +107,7 @@ func (e Event) ToCloudEvent(sourceURL string) CloudEvent {
 type LookupContext interface {
 	CurrentValue(subject, key string) (string, bool)
 	RecentValues(subject, key string, limit int) []string
-	ListBody(sha256 string) ([]string, bool)
+	ListBody(sha384 string) ([]string, bool)
 	SubjectKind(subject string) string
 }
 
@@ -130,15 +130,15 @@ func Evaluate(ctx LookupContext, c Change) []Event {
 		evs = simpleEvent(c, "os_upgraded", "info")
 	case "os.id":
 		evs = simpleEvent(c, "os_changed", "warn")
-	case "pkg.inventory.sha256":
+	case "pkg.inventory.sha384":
 		evs = ruleInventoryDiff(ctx, c, "packages_changed")
 	case "pkg.reboot_required":
 		evs = ruleRebootRequired(c)
 	case "service.version", "app.commit":
 		evs = simpleEvent(c, "app_deployed", "info")
-	case "app.deps.sha256":
+	case "app.deps.sha384":
 		evs = ruleInventoryDiff(ctx, c, "deps_changed")
-	case "tls.cert.sha256":
+	case "tls.cert.sha384":
 		evs = simpleEvent(c, "tls_cert_changed", "info")
 	case "srv.tls.expiry":
 		evs = ruleTLSExpiry(c)

@@ -131,12 +131,12 @@
         "responses": { "200": { "description": "Diff entries JSON" } }
       }
     },
-    "/v2/lists/{sha256}": {
+    "/v2/lists/{sha384}": {
       "get": {
         "operationId": "getList",
         "summary": "Retrieve a stored list body referenced within token scope",
         "parameters": [
-          { "name": "sha256", "in": "path", "required": true, "schema": { "type": "string" } }
+          { "name": "sha384", "in": "path", "required": true, "schema": { "type": "string" } }
         ],
         "responses": {
           "200": { "description": "JSON array of strings" },

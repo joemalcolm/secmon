@@ -26,8 +26,8 @@ const (
 	TypeTime     // unix seconds; if PastOnly, <= serverNow + maxClockSkew
 	TypeDate     // ISO 8601 YYYY-MM-DD
 	TypeEnum     // one of KeySpec.Enum
-	TypeHash     // 64 lowercase hex chars
-	TypeList     // list of strings; represented in kv as .sha256 + .count
+	TypeHash     // 96 lowercase hex chars (SHA-384)
+	TypeList     // list of strings; represented in kv as .sha384 + .count
 	TypeListPURL // list of purls (<=512 B each)
 )
 
@@ -115,7 +115,7 @@ var exactKeys = map[string]KeySpec{
 	"app.deps_dev":    {Type: TypeListPURL},
 
 	// TLS, HTTP, DNS (§8.3)
-	"tls.cert.sha256":    {Type: TypeHash},
+	"tls.cert.sha384":    {Type: TypeHash},
 	"tls.cert.not_after": {Type: TypeTime, PastOnly: false},
 	"tls.cert.issuer":    {Type: TypeString},
 	"tls.cert.sans":      {Type: TypeList},
@@ -128,7 +128,7 @@ var exactKeys = map[string]KeySpec{
 
 // Lookup returns the KeySpec for k (after stripping any ext.<alias>. prefix).
 // It also handles dynamic keys (agent.collector.<name>, sync.<source>.*, and
-// .sha256/.count metadata keys for registered list keys).
+// .sha384/.count metadata keys for registered list keys).
 func Lookup(k string) (KeySpec, bool) {
 	if _, bare, ok := StripObserverPrefix(k); ok {
 		k = bare
@@ -136,8 +136,8 @@ func Lookup(k string) (KeySpec, bool) {
 	if spec, ok := exactKeys[k]; ok {
 		return spec, true
 	}
-	// List metadata keys: <list>.sha256 -> TypeHash, <list>.count -> TypeInt.
-	if base, ok := strings.CutSuffix(k, ".sha256"); ok {
+	// List metadata keys: <list>.sha384 -> TypeHash, <list>.count -> TypeInt.
+	if base, ok := strings.CutSuffix(k, ".sha384"); ok {
 		if ls, exists := exactKeys[base]; exists && (ls.Type == TypeList || ls.Type == TypeListPURL) {
 			return KeySpec{Type: TypeHash}, true
 		}
@@ -259,11 +259,11 @@ func ValidateValue(key, val string, serverNow time.Time, maxClockSkew time.Durat
 		return fmt.Errorf("%s=%q not in allowed enum %v", key, val, spec.Enum)
 	case TypeHash:
 		if !proto.ValidHash(val) {
-			return fmt.Errorf("%s=%q is not a 64-char lowercase hex SHA-256", key, val)
+			return fmt.Errorf("%s=%q is not a 96-char lowercase hex SHA-384", key, val)
 		}
 		return nil
 	case TypeList, TypeListPURL:
-		return fmt.Errorf("%s is a list key and must be represented via .sha256/.count", key)
+		return fmt.Errorf("%s is a list key and must be represented via .sha384/.count", key)
 	default:
 		return nil
 	}
@@ -320,7 +320,7 @@ func RequiredKeys(profile Profile, state map[string]string) []string {
 			"log.canary.submitted",
 		)
 		if state["pkg.manager"] != "none" {
-			req = append(req, "pkg.inventory.sha256", "pkg.inventory.count")
+			req = append(req, "pkg.inventory.sha384", "pkg.inventory.count")
 		}
 	}
 	return req

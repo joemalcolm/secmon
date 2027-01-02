@@ -59,7 +59,7 @@ func seedMCPStore(t *testing.T) (*store.Store, *clock.Fake) {
 				"asset.id": "linux:dmi:web01", "host.name": evilHostname, "agent.interval": "300",
 			}},
 			"20-os":       {Status: "ok", KV: map[string]string{"os.id": "debian", "os.version": "12"}},
-			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha256": sha, "pkg.inventory.count": "1"}},
+			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha384": sha, "pkg.inventory.count": "1"}},
 			"40-logging":  {Status: "ok", KV: map[string]string{"log.canary.nonce": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "log.canary.local": "ok"}},
 		},
 		Lists: map[string][]string{sha: pkgs},
@@ -79,7 +79,7 @@ func seedMCPStore(t *testing.T) (*store.Store, *clock.Fake) {
 				"asset.id": "linux:dmi:db01", "host.name": "db01.secret", "agent.interval": "300",
 			}},
 			"20-os":       {Status: "ok", KV: map[string]string{"os.id": "debian", "os.version": "12"}},
-			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha256": sha, "pkg.inventory.count": "1"}},
+			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha384": sha, "pkg.inventory.count": "1"}},
 		},
 		Lists: map[string][]string{sha: pkgs},
 	}

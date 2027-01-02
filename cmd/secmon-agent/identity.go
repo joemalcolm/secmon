@@ -4,7 +4,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -26,7 +26,7 @@ import (
 // Future work: migrate key generation to ML-DSA (FIPS 204) once supported natively in Go crypto/tls.
 type AgentIdentity struct {
 	Cert    tls.Certificate
-	SPKI    string // lowercase 64-hex SHA-256 of SubjectPublicKeyInfo
+	SPKI    string // lowercase 96-hex SHA-384 of SubjectPublicKeyInfo
 	CertPEM []byte
 }
 
@@ -73,7 +73,7 @@ func loadIdentityFiles(keyPath, certPath string) (*AgentIdentity, error) {
 		return nil, fmt.Errorf("parse cert: %w", err)
 	}
 	tlsCert.Leaf = leaf
-	sum := sha256.Sum256(leaf.RawSubjectPublicKeyInfo)
+	sum := sha512.Sum384(leaf.RawSubjectPublicKeyInfo)
 	return &AgentIdentity{
 		Cert:    tlsCert,
 		SPKI:    hex.EncodeToString(sum[:]),
@@ -189,7 +189,7 @@ func nextSeq(privateDir, subjectKey string) (uint64, error) {
 	return n, nil
 }
 
-// AckedListCache tracks list SHA-256 hashes acknowledged by the server for
+// AckedListCache tracks list SHA-384 hashes acknowledged by the server for
 // this reporter so snapshots can omit already-known lists (§6.3).
 type AckedListCache struct {
 	path   string
@@ -247,6 +247,6 @@ func subjectDirName(subject string) string {
 	if subject == "self" {
 		return "self"
 	}
-	sum := sha256.Sum256([]byte(subject))
+	sum := sha512.Sum384([]byte(subject))
 	return "sub-" + hex.EncodeToString(sum[:8])
 }

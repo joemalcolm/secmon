@@ -4,7 +4,7 @@ package eol
 
 import (
 	"context"
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -225,7 +225,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) (int, error) {
 	sort.Strings(osIDs)
 
 	var allEntries []store.OSLifecycleEntry
-	hasher := sha256.New()
+	hasher := sha512.New384()
 
 	for _, osID := range osIDs {
 		slug := s.Products[osID]

@@ -139,7 +139,7 @@ func runCollectorCmd(args []string, selfExe string, stdout, stderr io.Writer) er
 		if err := registry.ValidateValue(k, v, now, registry.DefaultMaxClockSkew); err != nil {
 			fmt.Fprintf(stderr, "warning: %v\n", err)
 		}
-		if base, ok := strings.CutSuffix(k, ".sha256"); ok {
+		if base, ok := strings.CutSuffix(k, ".sha384"); ok {
 			if items, exists := parsed.Lists[v]; exists {
 				if err := registry.ValidateList(base, items); err != nil {
 					fmt.Fprintf(stderr, "warning: %v\n", err)
@@ -160,7 +160,7 @@ func runCollectorCmd(args []string, selfExe string, stdout, stderr io.Writer) er
 	sort.Strings(keys)
 	for _, k := range keys {
 		fmt.Fprintf(stdout, "%s = %s\n", k, parsed.KV[k])
-		if base, ok := strings.CutSuffix(k, ".sha256"); ok {
+		if base, ok := strings.CutSuffix(k, ".sha384"); ok {
 			if items, exists := parsed.Lists[parsed.KV[k]]; exists {
 				fmt.Fprintf(stdout, "  [%s: %d items]\n", base, len(items))
 				for i, item := range items {

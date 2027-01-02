@@ -1,7 +1,7 @@
 package store
 
 import (
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"errors"
 	"path/filepath"
@@ -10,7 +10,7 @@ import (
 )
 
 func hashStr(s string) string {
-	sum := sha256.Sum256([]byte(s))
+	sum := sha512.Sum384([]byte(s))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -35,9 +35,9 @@ func TestStore_EnrolRotateRevokeAndReadTokens(t *testing.T) {
 		t.Fatalf("CreateEnrolToken: %v", err)
 	}
 
-	spki1 := strings.Repeat("a", 64)
-	spki2 := strings.Repeat("b", 64)
-	spki3 := strings.Repeat("c", 64)
+	spki1 := strings.Repeat("a", 96)
+	spki2 := strings.Repeat("b", 96)
+	spki3 := strings.Repeat("c", 96)
 
 	// Out-of-scope ID rejected.
 	if _, err := st.EnrolReporter(tokHash, "container:docker:123", spki1, "127.0.0.1", now); !errors.Is(err, ErrConflict) {

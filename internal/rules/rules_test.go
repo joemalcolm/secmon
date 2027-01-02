@@ -101,13 +101,13 @@ func TestRules_CatalogueAndObserverPrefix(t *testing.T) {
 	}
 
 	// Packages diff with multi-version RPM kernels.
-	evs = Evaluate(ctx, Change{Subject: "vm:1", Reporter: "vm:1", Key: "pkg.inventory.sha256", Old: "oldsha", New: "newsha", Existed: true})
+	evs = Evaluate(ctx, Change{Subject: "vm:1", Reporter: "vm:1", Key: "pkg.inventory.sha384", Old: "oldsha", New: "newsha", Existed: true})
 	if len(evs) != 1 || evs[0].Type != "packages_changed" || !strings.Contains(evs[0].Detail, "5.1->5.2") || !strings.Contains(evs[0].Detail, "5.14.0-429") {
 		t.Fatalf("packages_changed = %+v", evs)
 	}
 
 	// Observer-prefixed TLS cert change preserves reporter.
-	evs = Evaluate(ctx, Change{Subject: "svc:a", Reporter: "probe:eu1", Key: "ext.probe-eu1.tls.cert.sha256", Old: "a", New: "b", Existed: true})
+	evs = Evaluate(ctx, Change{Subject: "svc:a", Reporter: "probe:eu1", Key: "ext.probe-eu1.tls.cert.sha384", Old: "a", New: "b", Existed: true})
 	if len(evs) != 1 || evs[0].Type != "tls_cert_changed" || evs[0].Reporter != "probe:eu1" {
 		t.Fatalf("observer tls_cert_changed = %+v", evs)
 	}

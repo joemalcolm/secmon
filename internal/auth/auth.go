@@ -10,7 +10,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
-	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -38,9 +38,9 @@ const (
 	TagURIPrefix = "tag:uraeus.com,2026:secmon/asset/"
 )
 
-// HashToken returns the lowercase hex SHA-256 hash of a raw bearer/enrolment token.
+// HashToken returns the lowercase 96-hex SHA-384 hash of a raw bearer/enrolment token.
 func HashToken(raw string) string {
-	sum := sha256.Sum256([]byte(raw))
+	sum := sha512.Sum384([]byte(raw))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -53,9 +53,9 @@ func GenerateToken() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// CertSPKI computes the lowercase 64-hex SHA-256 of cert.RawSubjectPublicKeyInfo.
+// CertSPKI computes the lowercase 96-hex SHA-384 of cert.RawSubjectPublicKeyInfo.
 func CertSPKI(cert *x509.Certificate) string {
-	sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+	sum := sha512.Sum384(cert.RawSubjectPublicKeyInfo)
 	return hex.EncodeToString(sum[:])
 }
 
@@ -299,7 +299,7 @@ func (a *Authenticator) RotateHandler(w http.ResponseWriter, r *http.Request) {
 	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil || !proto.ValidHash(req.NewSPKI) {
-		http.Error(w, "valid lowercase 64-hex new_spki required", http.StatusBadRequest)
+		http.Error(w, "valid lowercase 96-hex SHA-384 new_spki required", http.StatusBadRequest)
 		return
 	}
 

@@ -164,7 +164,7 @@ func TestTS2_CompromisedReporterAntiEvasion(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.EnrolReporter(tokHash, "linux:dmi:db01", strings.Repeat("a", 64), "10.0.0.1", now.Unix()); err != nil {
+	if _, err := st.EnrolReporter(tokHash, "linux:dmi:db01", strings.Repeat("a", 96), "10.0.0.1", now.Unix()); err != nil {
 		t.Fatal(err)
 	}
 
@@ -182,7 +182,7 @@ func TestTS2_CompromisedReporterAntiEvasion(t *testing.T) {
 			}},
 			"10-boot":     {Status: "ok", KV: map[string]string{"boot.id": "b1", "boot.time": fmt.Sprintf("%d", now.Unix()-1000)}},
 			"20-os":       {Status: "ok", KV: map[string]string{"os.id": "debian", "os.version": "12"}},
-			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha256": pkgSHA, "pkg.inventory.count": "1"}},
+			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha384": pkgSHA, "pkg.inventory.count": "1"}},
 			"40-logging":  {Status: "ok", KV: map[string]string{"log.canary.nonce": nonce, "log.canary.submitted": "yes"}},
 		},
 		Lists: map[string][]string{pkgSHA: pkgs},
@@ -348,7 +348,7 @@ func TestTS3_TS4_CrossSubjectAndPlaneIsolation(t *testing.T) {
 		Proto: 2, AssetID: "linux:dmi:web01", Seq: 1, CollectedAt: now.Unix(),
 		Collectors: map[string]proto.CollectorResult{
 			"00-identity": {Status: "ok", KV: map[string]string{"asset.id": "linux:dmi:web01", "host.name": "web01"}},
-			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha256": secretSHA, "pkg.inventory.count": "1"}},
+			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha384": secretSHA, "pkg.inventory.count": "1"}},
 		},
 		Lists: map[string][]string{secretSHA: secretList},
 	})
@@ -362,7 +362,7 @@ func TestTS3_TS4_CrossSubjectAndPlaneIsolation(t *testing.T) {
 		Proto: 2, AssetID: "linux:dmi:db01", Seq: 1, CollectedAt: now.Unix(),
 		Collectors: map[string]proto.CollectorResult{
 			"00-identity": {Status: "ok", KV: map[string]string{"asset.id": "linux:dmi:db01", "host.name": "db01"}},
-			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha256": secretSHA, "pkg.inventory.count": "1"}},
+			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha384": secretSHA, "pkg.inventory.count": "1"}},
 		},
 	})
 	if r.StatusCode != http.StatusConflict {
@@ -375,7 +375,7 @@ func TestTS3_TS4_CrossSubjectAndPlaneIsolation(t *testing.T) {
 		Proto: 2, AssetID: "linux:dmi:db01", Seq: 1, CollectedAt: now.Unix(),
 		Collectors: map[string]proto.CollectorResult{
 			"00-identity": {Status: "ok", KV: map[string]string{"asset.id": "linux:dmi:db01", "host.name": "db01"}},
-			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha256": secretSHA, "pkg.inventory.count": "1"}},
+			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha384": secretSHA, "pkg.inventory.count": "1"}},
 		},
 		Lists: map[string][]string{secretSHA: {"pkg:deb/debian/forged@9.9?arch=amd64"}},
 	})
@@ -456,13 +456,13 @@ max_events_per_hour = 3
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.EnrolReporter(tokHash, "linux:dmi:noisy", strings.Repeat("1", 64), "10.0.0.1", now.Unix()); err != nil {
+	if _, err := st.EnrolReporter(tokHash, "linux:dmi:noisy", strings.Repeat("1", 96), "10.0.0.1", now.Unix()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.EnrolReporter(tokHash, "linux:dmi:healthy", strings.Repeat("2", 64), "10.0.0.2", now.Unix()); err != nil {
+	if _, err := st.EnrolReporter(tokHash, "linux:dmi:healthy", strings.Repeat("2", 96), "10.0.0.2", now.Unix()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.EnrolReporter(tokHash, "linux:dmi:third", strings.Repeat("3", 64), "10.0.0.3", now.Unix()); err == nil {
+	if _, err := st.EnrolReporter(tokHash, "linux:dmi:third", strings.Repeat("3", 96), "10.0.0.3", now.Unix()); err == nil {
 		t.Fatalf("expected 3rd subject to fail max_active_subjects=2 cap")
 	}
 

@@ -42,7 +42,7 @@ func makeValidSystemSnap(id string, seq uint64, now time.Time, pkgHash string, p
 			}},
 			"30-packages": {Status: "ok", KV: map[string]string{
 				"pkg.manager":          "dpkg",
-				"pkg.inventory.sha256": pkgHash,
+				"pkg.inventory.sha384": pkgHash,
 				"pkg.inventory.count":  fmt.Sprintf("%d", len(pkgList)),
 			}},
 			"40-logging": {Status: "ok", KV: map[string]string{
@@ -211,7 +211,7 @@ alias    = "probe-eu1"
 				"asset.kind":      "service",
 				"asset.profile":   "service",
 				"asset.lifecycle": "long",
-				"tls.cert.sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"tls.cert.sha384": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
 			}},
 		},
 	}
@@ -222,7 +222,7 @@ alias    = "probe-eu1"
 		t.Fatalf("observer ingest 1: %v", err)
 	}
 	obsSnap.Seq = 2
-	obsSnap.Collectors["probe"].KV["tls.cert.sha256"] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	obsSnap.Collectors["probe"].KV["tls.cert.sha384"] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	if _, err := st.IngestSnapshot(obsSnap, "linux:dmi:probe1", "10.0.0.9", pol, now); err != nil {
 		t.Fatalf("observer ingest 2: %v", err)
 	}

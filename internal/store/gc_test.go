@@ -50,7 +50,7 @@ func makePkgSnap(id string, seq uint64, now time.Time, pkgs []string) (*proto.Sn
 			}},
 			"30-packages": {Status: "ok", KV: map[string]string{
 				"pkg.manager":          "dpkg",
-				"pkg.inventory.sha256": h,
+				"pkg.inventory.sha384": h,
 				"pkg.inventory.count":  fmt.Sprintf("%d", len(pkgs)),
 			}},
 		},
@@ -61,7 +61,7 @@ func makePkgSnap(id string, seq uint64, now time.Time, pkgs []string) (*proto.Sn
 func listExists(t *testing.T, st *Store, sha string) bool {
 	t.Helper()
 	var cnt int
-	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM lists WHERE sha256 = ?`, sha).Scan(&cnt); err != nil {
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM lists WHERE sha384 = ?`, sha).Scan(&cnt); err != nil {
 		t.Fatal(err)
 	}
 	return cnt > 0
@@ -143,7 +143,7 @@ func TestGC_ListRingSharedListsAndEventsPreserved(t *testing.T) {
 
 	// Test byte-cap eviction: construct a tiny byte budget that fits current + 2 historical lists.
 	var oneSize int64
-	if err := st.DB().QueryRow(`SELECT byte_size FROM lists WHERE sha256 = ?`, hashes[14]).Scan(&oneSize); err != nil {
+	if err := st.DB().QueryRow(`SELECT byte_size FROM lists WHERE sha384 = ?`, hashes[14]).Scan(&oneSize); err != nil {
 		t.Fatal(err)
 	}
 	cfgTight := DefaultGCConfig()

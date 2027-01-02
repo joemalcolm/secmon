@@ -105,7 +105,7 @@ func (s *Store) IngestSnapshot(
 	}
 
 	// Pre-validate key namespaces & gather referenced list hashes across ok collectors.
-	referencedHashes := make(map[string]string) // sha256 -> base key name (unprefixed)
+	referencedHashes := make(map[string]string) // sha384 -> base key name (unprefixed)
 	for colName, col := range snap.Collectors {
 		if col.Status != "ok" {
 			continue
@@ -117,7 +117,7 @@ func (s *Store) IngestSnapshot(
 			if registry.IsExperimentalKey(k) && !quotas.AllowExperimentalX {
 				return nil, fmt.Errorf("%w: collector %q key %q disallowed (allow_experimental_x=false)", ErrBadSnapshot, colName, k)
 			}
-			if base, ok := strings.CutSuffix(k, ".sha256"); ok {
+			if base, ok := strings.CutSuffix(k, ".sha384"); ok {
 				if _, hasCount := col.KV[base+".count"]; hasCount {
 					if !proto.ValidHash(v) {
 						return nil, fmt.Errorf("%w: collector %q invalid hash for %q", ErrBadSnapshot, colName, k)
@@ -135,8 +135,8 @@ func (s *Store) IngestSnapshot(
 			continue
 		}
 		var ok1, ok2 int
-		err1 := tx.QueryRow(`SELECT 1 FROM reporter_lists WHERE reporter = ? AND sha256 = ?`, reporterID, h).Scan(&ok1)
-		err2 := tx.QueryRow(`SELECT 1 FROM lists WHERE sha256 = ?`, h).Scan(&ok2)
+		err1 := tx.QueryRow(`SELECT 1 FROM reporter_lists WHERE reporter = ? AND sha384 = ?`, reporterID, h).Scan(&ok1)
+		err2 := tx.QueryRow(`SELECT 1 FROM lists WHERE sha384 = ?`, h).Scan(&ok2)
 		if err1 != nil || err2 != nil {
 			missing = append(missing, h)
 		}
@@ -173,12 +173,12 @@ func (s *Store) IngestSnapshot(
 				continue
 			}
 		}
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO lists(sha256, body, byte_size, first_seen) VALUES(?, ?, ?, ?)`,
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO lists(sha384, body, byte_size, first_seen) VALUES(?, ?, ?, ?)`,
 			h, string(bodyBytes), len(bodyBytes), nowUnix); err != nil {
 			return nil, err
 		}
-		if _, err := tx.Exec(`INSERT INTO reporter_lists(reporter, sha256, acked_at) VALUES(?, ?, ?)
-			ON CONFLICT(reporter, sha256) DO UPDATE SET acked_at = excluded.acked_at`,
+		if _, err := tx.Exec(`INSERT INTO reporter_lists(reporter, sha384, acked_at) VALUES(?, ?, ?)
+			ON CONFLICT(reporter, sha384) DO UPDATE SET acked_at = excluded.acked_at`,
 			reporterID, h, nowUnix); err != nil {
 			return nil, err
 		}
@@ -199,7 +199,7 @@ func (s *Store) IngestSnapshot(
 			continue
 		}
 		var sz int64
-		if err := tx.QueryRow(`SELECT byte_size FROM lists WHERE sha256 = ?`, h).Scan(&sz); err == nil {
+		if err := tx.QueryRow(`SELECT byte_size FROM lists WHERE sha384 = ?`, h).Scan(&sz); err == nil {
 			if err := upsertListRingTx(tx, subject, keyPrefix+baseKey, h, sz); err != nil {
 				return nil, err
 			}
@@ -311,12 +311,12 @@ func (s *Store) IngestSnapshot(
 			fullKey := keyPrefix + rawKey
 
 			// Skip invalid list metadata keys if their uploaded list failed purl validation.
-			if strings.HasSuffix(rawKey, ".sha256") && invalidListHashes[val] {
+			if strings.HasSuffix(rawKey, ".sha384") && invalidListHashes[val] {
 				emittedKeys[fullKey] = true
 				continue
 			}
 			if base, ok := strings.CutSuffix(rawKey, ".count"); ok {
-				if h, exists := col.KV[base+".sha256"]; exists && invalidListHashes[h] {
+				if h, exists := col.KV[base+".sha384"]; exists && invalidListHashes[h] {
 					emittedKeys[fullKey] = true
 					continue
 				}
@@ -510,7 +510,7 @@ func (s *Store) IngestSnapshot(
 	invChanged := false
 	osChanged := false
 	for _, c := range changes {
-		if c.Key == "pkg.inventory.sha256" || c.Key == "app.deps.sha256" {
+		if c.Key == "pkg.inventory.sha384" || c.Key == "app.deps.sha384" {
 			invChanged = true
 		}
 		if c.Key == "os.id" || c.Key == "os.version" || c.Key == "os.support_end" {
@@ -544,8 +544,8 @@ func upsertListRingTx(tx *sql.Tx, subject, key, sha string, byteSize int64) erro
 	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq_order), 0) + 1 FROM subject_list_ring WHERE subject = ?`, subject).Scan(&nextSeq); err != nil {
 		return err
 	}
-	_, err := tx.Exec(`INSERT INTO subject_list_ring(subject, key, sha256, seq_order, byte_size) VALUES(?, ?, ?, ?, ?)
-		ON CONFLICT(subject, key, sha256) DO UPDATE SET seq_order = excluded.seq_order, byte_size = excluded.byte_size`,
+	_, err := tx.Exec(`INSERT INTO subject_list_ring(subject, key, sha384, seq_order, byte_size) VALUES(?, ?, ?, ?, ?)
+		ON CONFLICT(subject, key, sha384) DO UPDATE SET seq_order = excluded.seq_order, byte_size = excluded.byte_size`,
 		subject, key, sha, nextSeq, byteSize)
 	return err
 }
@@ -964,7 +964,7 @@ func (l *txLookup) RecentValues(subject, key string, limit int) []string {
 
 func (l *txLookup) ListBody(sha string) ([]string, bool) {
 	var body string
-	if err := l.tx.QueryRow(`SELECT body FROM lists WHERE sha256 = ?`, sha).Scan(&body); err != nil {
+	if err := l.tx.QueryRow(`SELECT body FROM lists WHERE sha384 = ?`, sha).Scan(&body); err != nil {
 		return nil, false
 	}
 	var items []string

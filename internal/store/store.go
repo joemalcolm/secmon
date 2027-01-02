@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS volatile(
 );
 
 CREATE TABLE IF NOT EXISTS lists(
-	sha256     TEXT PRIMARY KEY,
+	sha384     TEXT PRIMARY KEY,
 	body       TEXT NOT NULL,
 	byte_size  INTEGER NOT NULL,
 	first_seen INTEGER NOT NULL
@@ -104,18 +104,18 @@ CREATE TABLE IF NOT EXISTS lists(
 
 CREATE TABLE IF NOT EXISTS reporter_lists(
 	reporter TEXT NOT NULL,
-	sha256   TEXT NOT NULL,
+	sha384   TEXT NOT NULL,
 	acked_at INTEGER NOT NULL,
-	PRIMARY KEY(reporter, sha256)
+	PRIMARY KEY(reporter, sha384)
 );
 
 CREATE TABLE IF NOT EXISTS subject_list_ring(
 	subject   TEXT NOT NULL,
 	key       TEXT NOT NULL,
-	sha256    TEXT NOT NULL,
+	sha384    TEXT NOT NULL,
 	seq_order INTEGER NOT NULL,
 	byte_size INTEGER NOT NULL,
-	PRIMARY KEY(subject, key, sha256)
+	PRIMARY KEY(subject, key, sha384)
 );
 CREATE INDEX IF NOT EXISTS subject_list_ring_order ON subject_list_ring(subject, seq_order);
 

@@ -17,12 +17,12 @@ host_id=${SECMON_ASSET_ID:-}
 [ -z "$host_id" ] && host_id=$(trim "$(sysctl -n kern.hostuuid 2>/dev/null || uname -n)")
 
 hash_str() {
-	if command -v sha256 >/dev/null 2>&1; then
-		printf '%s' "$1" | sha256 -q 2>/dev/null || printf '%s' "$1" | sha256 | awk '{print $NF}'
-	elif command -v sha256sum >/dev/null 2>&1; then
-		printf '%s' "$1" | sha256sum | awk '{print $1}'
+	if command -v sha384 >/dev/null 2>&1; then
+		printf '%s' "$1" | sha384 -q 2>/dev/null || printf '%s' "$1" | sha384 | awk '{print $NF}'
+	elif command -v sha384sum >/dev/null 2>&1; then
+		printf '%s' "$1" | sha384sum | awk '{print $1}'
 	elif command -v openssl >/dev/null 2>&1; then
-		printf '%s' "$1" | openssl dgst -sha256 | awk '{print $NF}'
+		printf '%s' "$1" | openssl dgst -sha384 | awk '{print $NF}'
 	else
 		printf '%s' "$1" | cksum | awk '{print $1}'
 	fi

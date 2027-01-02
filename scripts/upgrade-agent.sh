@@ -102,18 +102,18 @@ resolve_latest_tag() {
 	printf '%s' "$tag"
 }
 
-calc_sha256() {
+calc_sha384() {
 	f=$1
-	if command -v sha256sum >/dev/null 2>&1; then
-		sha256sum "$f" | awk '{print $1}'
-	elif command -v sha256 >/dev/null 2>&1; then
-		sha256 -q "$f"
+	if command -v sha384sum >/dev/null 2>&1; then
+		sha384sum "$f" | awk '{print $1}'
+	elif command -v sha384 >/dev/null 2>&1; then
+		sha384 -q "$f"
 	elif command -v digest >/dev/null 2>&1; then
-		digest -a sha256 "$f"
+		digest -a sha384 "$f"
 	elif command -v openssl >/dev/null 2>&1; then
-		openssl dgst -sha256 "$f" | awk '{print $NF}'
+		openssl dgst -sha384 "$f" | awk '{print $NF}'
 	else
-		die "no SHA-256 tool found (need sha256sum, sha256, digest, or openssl)"
+		die "no SHA-384 tool found (need sha384sum, sha384, digest, or openssl)"
 	fi
 }
 
@@ -158,18 +158,18 @@ fi
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
-printf 'Downloading %s and SHA256SUMS...\n' "$ARCHIVE"
-fetch_file "${DL_BASE}/SHA256SUMS" "$TMP/SHA256SUMS"
+printf 'Downloading %s and SHA384SUMS...\n' "$ARCHIVE"
+fetch_file "${DL_BASE}/SHA384SUMS" "$TMP/SHA384SUMS"
 fetch_file "${DL_BASE}/${ARCHIVE}" "$TMP/${ARCHIVE}"
 
-EXPECTED=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print $1; exit }' "$TMP/SHA256SUMS")
-[ -n "$EXPECTED" ] || die "checksum entry for $ARCHIVE not found in SHA256SUMS"
+EXPECTED=$(awk -v f="$ARCHIVE" '$2 == f || $2 == ("*" f) { print $1; exit }' "$TMP/SHA384SUMS")
+[ -n "$EXPECTED" ] || die "checksum entry for $ARCHIVE not found in SHA384SUMS"
 
-ACTUAL=$(calc_sha256 "$TMP/${ARCHIVE}")
+ACTUAL=$(calc_sha384 "$TMP/${ARCHIVE}")
 if [ "$ACTUAL" != "$EXPECTED" ]; then
-	die "SHA-256 mismatch for $ARCHIVE (expected $EXPECTED, got $ACTUAL)"
+	die "SHA-384 mismatch for $ARCHIVE (expected $EXPECTED, got $ACTUAL)"
 fi
-printf 'Verified SHA-256: %s\n' "$ACTUAL"
+printf 'Verified SHA-384: %s\n' "$ACTUAL"
 
 if [ "$VERIFY_ATTESTATION" -eq 1 ]; then
 	command -v gh >/dev/null 2>&1 || die "--verify-attestation requires GitHub CLI (gh)"

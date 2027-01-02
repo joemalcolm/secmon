@@ -309,7 +309,7 @@ func (e *Engine) loadSubjectInputs(subject string) (
 			return nil, false, qErr
 		}
 		var body string
-		if err := db.QueryRow(`SELECT body FROM lists WHERE sha256 = ?`, sha).Scan(&body); err != nil {
+		if err := db.QueryRow(`SELECT body FROM lists WHERE sha384 = ?`, sha).Scan(&body); err != nil {
 			return nil, false, nil
 		}
 		var items []string
@@ -319,15 +319,15 @@ func (e *Engine) loadSubjectInputs(subject string) (
 		return items, true, nil
 	}
 
-	pkgPURLs, hasPkg, err = loadListByKey("pkg.inventory.sha256")
+	pkgPURLs, hasPkg, err = loadListByKey("pkg.inventory.sha384")
 	if err != nil {
 		return
 	}
-	depPURLs, hasDep, err = loadListByKey("app.deps.sha256")
+	depPURLs, hasDep, err = loadListByKey("app.deps.sha384")
 	if err != nil {
 		return
 	}
-	auditItems, _, err = loadListByKey("pkg.audit.sha256")
+	auditItems, _, err = loadListByKey("pkg.audit.sha384")
 	return
 }
 
@@ -559,7 +559,7 @@ func (e *Engine) commitSubjectFindings(
 	if err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT OR IGNORE INTO lists(sha256, body, byte_size, first_seen) VALUES(?, ?, ?, ?)`,
+	if _, err := tx.Exec(`INSERT OR IGNORE INTO lists(sha384, body, byte_size, first_seen) VALUES(?, ?, ?, ?)`,
 		findingsHash, string(findingsBody), len(findingsBody), nowUnix); err != nil {
 		return err
 	}
@@ -569,7 +569,7 @@ func (e *Engine) commitSubjectFindings(
 		"srv.vuln.count.warn":      strconv.Itoa(counts["warn"]),
 		"srv.vuln.count.info":      strconv.Itoa(counts["info"]),
 		"srv.vuln.cve_count":       strconv.Itoa(len(openCVEs)),
-		"srv.vuln.findings.sha256": findingsHash,
+		"srv.vuln.findings.sha384": findingsHash,
 		"srv.vuln.findings.count":  strconv.Itoa(len(findingJSONItems)),
 	}
 	for k, v := range derived {

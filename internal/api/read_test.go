@@ -119,7 +119,7 @@ func seedReadTestFleet(t *testing.T) *seededFleet {
 			}},
 			"30-packages": {Status: "ok", KV: map[string]string{
 				"pkg.manager":          "dpkg",
-				"pkg.inventory.sha256": webSHA,
+				"pkg.inventory.sha384": webSHA,
 				"pkg.inventory.count":  "2",
 			}},
 			"40-logging": {Status: "ok", KV: map[string]string{
@@ -172,7 +172,7 @@ func seedReadTestFleet(t *testing.T) *seededFleet {
 			}},
 			"30-packages": {Status: "ok", KV: map[string]string{
 				"pkg.manager":          "dpkg",
-				"pkg.inventory.sha256": dbSHA,
+				"pkg.inventory.sha384": dbSHA,
 				"pkg.inventory.count":  "2",
 			}},
 		},
@@ -290,7 +290,7 @@ func TestReadAPI_OpenAPIContractAndEndpoints(t *testing.T) {
 	wantPaths := []string{
 		"/v2/summary", "/v2/conditions", "/v2/assets", "/v2/assets/{id}",
 		"/v2/assets/{id}/sbom", "/v2/events", "/v2/vulns", "/v2/diff",
-		"/v2/lists/{sha256}", "/v2/openapi.json",
+		"/v2/lists/{sha384}", "/v2/openapi.json",
 	}
 	for _, p := range wantPaths {
 		if _, ok := oas.Paths[p]; !ok {

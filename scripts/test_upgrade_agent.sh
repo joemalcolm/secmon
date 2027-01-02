@@ -29,14 +29,14 @@ EOF
 	chmod 0755 "$stage/collectors/linux/00-identity"
 	mkdir -p "$out_dir"
 	tar -C "$TMP/stage-$ver" -czf "$out_dir/secmon_${ver}_linux_amd64.tar.gz" "secmon_${ver}_linux_amd64"
-	(cd "$out_dir" && sha256sum "secmon_${ver}_linux_amd64.tar.gz" > SHA256SUMS)
+	(cd "$out_dir" && sha384sum "secmon_${ver}_linux_amd64.tar.gz" > SHA384SUMS)
 }
 
 REL_DIR="$TMP/releases"
 make_release "0.2.0" "$REL_DIR/v0.2.0"
 make_release "0.2.1" "$REL_DIR/v0.2.1"
 make_release "0.2.2" "$REL_DIR/v0.2.2"
-# Corrupt 0.2.2 archive after computing SHA256SUMS.
+# Corrupt 0.2.2 archive after computing SHA384SUMS.
 printf 'corrupted' >> "$REL_DIR/v0.2.2/secmon_0.2.2_linux_amd64.tar.gz"
 
 # Start tiny local HTTP file server via python3 (or skip if unavailable).
@@ -58,7 +58,7 @@ printf 'keep-my-mtls-key\n' > "$PRIV_DIR/key.pem"
 	--bin-dir "$DEST_BIN" --collectors-dir "$DEST_COL" >/dev/null
 [ "$("$DEST_BIN/secmon-agent" version)" = "0.2.0" ] || fail "fresh install version mismatch"
 grep -Fq "collector-0.2.0" "$DEST_COL/linux/00-identity" || fail "fresh install collector mismatch"
-pass "fresh install 0.2.0 with SHA256SUMS verification"
+pass "fresh install 0.2.0 with SHA384SUMS verification"
 
 # 2. Idempotent re-run at 0.2.0
 out=$("$REPO_ROOT/scripts/upgrade-agent.sh" \
@@ -73,10 +73,10 @@ if "$REPO_ROOT/scripts/upgrade-agent.sh" \
 	--version v0.2.2 --os linux --arch amd64 \
 	--base-url "http://127.0.0.1:$PORT/v0.2.2" \
 	--bin-dir "$DEST_BIN" --collectors-dir "$DEST_COL" >/dev/null 2>&1; then
-	fail "tampered tarball should have failed SHA-256 verification"
+	fail "tampered tarball should have failed SHA-384 verification"
 fi
 [ "$("$DEST_BIN/secmon-agent" version)" = "0.2.0" ] || fail "tampered upgrade modified existing binary"
-pass "tampered archive rejected with SHA-256 mismatch (fail closed)"
+pass "tampered archive rejected with SHA-384 mismatch (fail closed)"
 
 # 4. Clean upgrade 0.2.0 -> 0.2.1 preserves private_dir
 "$REPO_ROOT/scripts/upgrade-agent.sh" \

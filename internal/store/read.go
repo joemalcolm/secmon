@@ -785,7 +785,7 @@ func (s *Store) GetAuthorizedList(groupGlob, sha string) ([]string, error) {
 		SELECT DISTINCT s.group_name
 		FROM state st
 		JOIN subjects s ON s.id = st.subject
-		WHERE st.value = ? AND st.key LIKE '%.sha256' AND s.archived_at IS NULL`, sha)
+		WHERE st.value = ? AND st.key LIKE '%.sha384' AND s.archived_at IS NULL`, sha)
 	if err != nil {
 		return nil, err
 	}
@@ -802,7 +802,7 @@ func (s *Store) GetAuthorizedList(groupGlob, sha string) ([]string, error) {
 		return nil, ErrNotFound
 	}
 	var body string
-	if err := s.db.QueryRow(`SELECT body FROM lists WHERE sha256 = ?`, sha).Scan(&body); err != nil {
+	if err := s.db.QueryRow(`SELECT body FROM lists WHERE sha384 = ?`, sha).Scan(&body); err != nil {
 		return nil, ErrNotFound
 	}
 	var items []string

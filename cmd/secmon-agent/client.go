@@ -3,7 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
@@ -67,7 +67,7 @@ func NewClient(cfg Config, id *AgentIdentity) (*Client, error) {
 			if err != nil {
 				return err
 			}
-			sum := sha256.Sum256(cert.RawSubjectPublicKeyInfo)
+			sum := sha512.Sum384(cert.RawSubjectPublicKeyInfo)
 			if hex.EncodeToString(sum[:]) != wantPin {
 				return fmt.Errorf("server SPKI pin mismatch")
 			}

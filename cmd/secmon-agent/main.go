@@ -94,7 +94,7 @@ func runAgent(args []string, selfExe string, stdout, stderr io.Writer) error {
 	collectors := fs.String("collectors", "", "override self collectors directory")
 	server := fs.String("server", "", "secmon-server ingress URL")
 	serverCA := fs.String("server-ca", "", "optional server CA PEM path")
-	serverSPKI := fs.String("server-spki", "", "optional pinned server SPKI SHA-256")
+	serverSPKI := fs.String("server-spki", "", "optional pinned server SPKI SHA-384")
 	privateDir := fs.String("private-dir", "", "agent-private directory (0700: key, seq)")
 	stateDir := fs.String("state-dir", "", "per-collector state root directory")
 	enrolToken := fs.String("enrol-token-file", "", "path to enrolment token file")
@@ -273,7 +273,7 @@ func runRotateCmd(args []string, stdout, stderr io.Writer) error {
 	cfgPath := fs.String("config", "", "TOML configuration file")
 	server := fs.String("server", "", "secmon-server ingress URL")
 	serverCA := fs.String("server-ca", "", "optional server CA PEM path")
-	serverSPKI := fs.String("server-spki", "", "optional pinned server SPKI SHA-256")
+	serverSPKI := fs.String("server-spki", "", "optional pinned server SPKI SHA-384")
 	privateDir := fs.String("private-dir", "", "agent-private directory (0700: key, cert)")
 	stateDir := fs.String("state-dir", "", "per-collector state root directory")
 	if err := fs.Parse(args); err != nil {

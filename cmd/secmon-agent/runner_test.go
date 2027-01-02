@@ -5,7 +5,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
-	"crypto/sha256"
+	"crypto/sha512"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
@@ -247,7 +247,7 @@ func TestClient_MTLSEnrol409DedupAndRetries(t *testing.T) {
 			http.Error(w, "missing client cert", http.StatusUnauthorized)
 			return
 		}
-		sum := sha256.Sum256(r.TLS.PeerCertificates[0].RawSubjectPublicKeyInfo)
+		sum := sha512.Sum384(r.TLS.PeerCertificates[0].RawSubjectPublicKeyInfo)
 		gotClientSPKI = hex.EncodeToString(sum[:])
 
 		switch r.URL.Path {
@@ -326,7 +326,7 @@ func TestClient_MTLSEnrol409DedupAndRetries(t *testing.T) {
 	if err := os.WriteFile(caPath, caPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	srvSPKISum := sha256.Sum256(srv.Certificate().RawSubjectPublicKeyInfo)
+	srvSPKISum := sha512.Sum384(srv.Certificate().RawSubjectPublicKeyInfo)
 	srvSPKI := hex.EncodeToString(srvSPKISum[:])
 
 	cfg := Config{
@@ -373,7 +373,7 @@ func TestClient_MTLSEnrol409DedupAndRetries(t *testing.T) {
 		CollectedAt: now.Unix(),
 		Collectors: map[string]proto.CollectorResult{
 			"00-identity": {Status: "ok", KV: map[string]string{"asset.id": "linux:dmi:abc"}},
-			"30-packages": {Status: "ok", KV: map[string]string{"pkg.inventory.sha256": h, "pkg.inventory.count": "1"}},
+			"30-packages": {Status: "ok", KV: map[string]string{"pkg.inventory.sha384": h, "pkg.inventory.count": "1"}},
 		},
 		Lists: map[string][]string{h: purls},
 	}
@@ -400,7 +400,7 @@ func TestClient_MTLSEnrol409DedupAndRetries(t *testing.T) {
 
 	// 4. Wrong server SPKI pin MUST fail TLS handshake.
 	badCfg := cfg
-	badCfg.ServerSPKI = strings.Repeat("0", 64)
+	badCfg.ServerSPKI = strings.Repeat("0", 96)
 	badClient, err := NewClient(badCfg, id)
 	if err != nil {
 		t.Fatalf("NewClient(badPin): %v", err)

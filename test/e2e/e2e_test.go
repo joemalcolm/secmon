@@ -244,7 +244,7 @@ func TestTR_FullStackEndToEnd(t *testing.T) {
 			"00-identity": {Status: "ok", KV: map[string]string{"asset.id": assetID, "host.name": "web01", "agent.interval": "300"}},
 			"10-boot":     {Status: "ok", KV: map[string]string{"boot.id": "boot-1", "boot.time": fmt.Sprintf("%d", clk.Now().Unix()-600)}},
 			"20-os":       {Status: "ok", KV: map[string]string{"os.type": "linux", "os.id": "debian", "os.version": "12", "kernel.release": "6.1.0"}},
-			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha256": pkgSHA, "pkg.inventory.count": "2"}},
+			"30-packages": {Status: "ok", KV: map[string]string{"pkg.manager": "dpkg", "pkg.inventory.sha384": pkgSHA, "pkg.inventory.count": "2"}},
 			"40-logging":  {Status: "ok", KV: map[string]string{"log.syslog": "rsyslogd", "log.canary.nonce": nonce1, "log.canary.submitted": "yes"}},
 		},
 	}

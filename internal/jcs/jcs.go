@@ -9,7 +9,7 @@ package jcs
 
 import (
 	"bytes"
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -38,14 +38,14 @@ func MarshalStringSlice(items []string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-// HashStringSlice computes the lowercase hex SHA-256 digest of the RFC 8785
+// HashStringSlice computes the lowercase 96-hex SHA-384 digest of the RFC 8785
 // canonical JSON serialization of items.
 func HashStringSlice(items []string) (string, error) {
 	b, err := MarshalStringSlice(items)
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(b)
+	sum := sha512.Sum384(b)
 	return hex.EncodeToString(sum[:]), nil
 }
 

@@ -545,7 +545,7 @@ collectors = "collectors/svc/vulntools"
   "collected_at": 1792244539,
   "collectors": {
     "00-identity": { "status": "ok",    "ms": 14,  "kv": { "asset.id": "linux:dmi:4c4c…", "asset.kind": "vm" } },
-    "30-packages": { "status": "ok",    "ms": 180, "kv": { "pkg.manager": "dpkg", "pkg.inventory.sha256": "9b2e…", "pkg.inventory.count": "412" } },
+    "30-packages": { "status": "ok",    "ms": 180, "kv": { "pkg.manager": "dpkg", "pkg.inventory.sha384": "9b2e…", "pkg.inventory.count": "412" } },
     "40-logging":  { "status": "error", "ms": 900, "error": "line 17: duplicate member \"k\"", "kv": {} },
     "agent":       { "status": "ok",    "kv": { "agent.version": "0.2.0", "agent.interval": "300" } }
   },
@@ -555,12 +555,12 @@ collectors = "collectors/svc/vulntools"
 
 - **Self-identification:** the body MUST include `asset.id` in some
   collector's `kv`, equal to `asset_id`.
-- **Lists:** in `kv`, a list key appears as `<key>.sha256` (the hash) and
+- **Lists:** in `kv`, a list key appears as `<key>.sha384` (the hash) and
   `<key>.count` (the number of elements). The elements travel once in
   `lists`, keyed by the hash. Every entry in `lists` MUST be referenced by
-  at least one `*.sha256` key in the same snapshot; unreferenced lists are
+  at least one `*.sha384` key in the same snapshot; unreferenced lists are
   rejected (`400`).
-- **The hash** is SHA-256 over the **JCS (RFC 8785)** serialisation of the
+- **The hash** is SHA-384 (96 lowercase hex chars) over the **JCS (RFC 8785)** serialisation of the
   array. JCS fixes the escaping, so every implementation computes the
   same hash. Go's `encoding/json` is *not* JCS-conformant by default: it
   escapes `<`, `>`, `&`, U+2028 and U+2029.
@@ -574,13 +574,13 @@ collectors = "collectors/svc/vulntools"
 
 **Lists are deduplicated per reporter.** The reporter MAY leave out any
 list that the server has previously acknowledged **for that reporter**.
-The server MUST track list acknowledgements per `(reporter_id, sha256)`
+The server MUST track list acknowledgements per `(reporter_id, sha384)`
 and MUST NOT treat another reporter's upload as proof that the current
 reporter holds the list (otherwise `409` vs `204` acts as a cross-subject
 existence oracle). Physical storage may still be deduplicated internally
-after verifying each uploaded list's JCS SHA-256. If the server lacks a
+after verifying each uploaded list's JCS SHA-384. If the server lacks a
 per-reporter acknowledgement or the stored list for a referenced
-`*.sha256` key, it answers `409 {"missing_lists": [...]}` and the reporter
+`*.sha384` key, it answers `409 {"missing_lists": [...]}` and the reporter
 resends with those lists included.
 
 ### 6.4 Sequence
@@ -608,7 +608,7 @@ Each accepted snapshot is applied in one transaction:
    are rejected unless explicitly allowed by policy (`400`).
 2. **Map keys.** If the reporter is an observer, prefix every key with
    `ext.<alias>.`.
-3. **Verify and store lists.** Recompute each uploaded list's JCS SHA-256
+3. **Verify and store lists.** Recompute each uploaded list's JCS SHA-384
    on the server (reject `400` on mismatch or unreferenced lists), verify
    per-reporter list acknowledgements (return `409` if missing), enforce
    per-subject list storage quotas (§13), and record new lists and
@@ -670,7 +670,7 @@ This is the SSH/WireGuard model.
    transition guidance moving off Ed25519 and P-256 toward P-384/P-521
    and CNSA 2.0, D35) and wraps it in a self-signed X.509 certificate,
    created by the standard library and only used to carry the key in TLS.
-   Because the server pins `SHA-256(SubjectPublicKeyInfo)`, existing
+   Because the server pins `SHA-384(SubjectPublicKeyInfo)`, existing
    Ed25519 reporters remain supported and can migrate zero-downtime via
    `POST /v2/rotate`. The private key never leaves the system and MUST be
    stored in an agent-private directory (`0700`) outside `SECMON_STATE_DIR`
@@ -678,7 +678,7 @@ This is the SSH/WireGuard model.
 2. **TLS.** The server enforces **TLS 1.3 only** with **hybrid post-quantum
    key exchange** (`SecP384r1MLKEM1024`, CNSA 2.0-aligned P-384 + ML-KEM-1024,
    no classical-only downgrade) and requests a client certificate
-   without checking a CA chain. It identifies the reporter by the **SHA-256
+   without checking a CA chain. It identifies the reporter by the **SHA-384
    of the certificate's SubjectPublicKeyInfo** (the SPKI pin).
 3. **Enrolment.** On first contact the agent calls `POST /v2/enrol
    {"token": "…", "asset_id": "…"}` over that TLS connection. If the token
@@ -906,7 +906,7 @@ keys of §8.1 are required.
 | `sync.<source>.last_success` | time | volatile |
 | `sync.<source>.records` | int | records held after the last successful sync |
 | `sync.<source>.upstream_version` | str | what was synced: ETag, Last-Modified, serial, cursor |
-| `tls.cert.sha256` | hash | leaf certificate fingerprint |
+| `tls.cert.sha384` | hash | leaf certificate fingerprint |
 | `tls.cert.not_after` | time | expiry |
 | `tls.cert.issuer` | str | issuer DN |
 | `tls.cert.sans` | list | DNS names |
@@ -1313,16 +1313,16 @@ These are the default severities; the policy can change any of them.
 | `os_eol_soon` | warn | ▲ `os_eol` | `srv.os.support_status` → `eol_soon` (§9.6) |
 | `os_eol` | crit | ▲ `os_eol` | `srv.os.support_status` → `eol` (§9.6) |
 | `os_supported` | info | ▼ `os_eol` | `srv.os.support_status` `eol_soon`/`eol` → `supported` (§9.6) |
-| `packages_changed` | info | | `pkg.inventory.sha256` changed; detail lists added/removed/changed |
+| `packages_changed` | info | | `pkg.inventory.sha384` changed; detail lists added/removed/changed |
 | `reboot_required` | warn | ▲ `reboot_required` | `pkg.reboot_required` → `yes` (▼ on `no` or reboot) |
 | `app_deployed` | info | | `service.version` or `app.commit` changed |
-| `deps_changed` | info | | `app.deps.sha256` changed; detail as for packages |
+| `deps_changed` | info | | `app.deps.sha384` changed; detail as for packages |
 | `sync_failed` | warn | ▲ `sync.<source>` | `sync.<source>.status` → `error` |
 | `sync_recovered` | info | ▼ `sync.<source>` | `sync.<source>.status` `error` → `ok` |
 | `sync_stale` | warn | ▲ `sync_fresh.<source>` | `srv.sync.<source>.freshness` → `stale` |
 | `sync_fresh` | info | ▼ `sync_fresh.<source>` | `stale` → `ok` |
 | `upstream_changed` | info | | `sync.<source>.upstream_version` changed; detail has the record count before and after |
-| `tls_cert_changed` | info | | `tls.cert.sha256` changed |
+| `tls_cert_changed` | info | | `tls.cert.sha384` changed |
 | `tls_cert_expiring` | warn | ▲ `tls_expiry` | `srv.tls.expiry` → `soon` |
 | `tls_cert_expired` | crit | ▲ `tls_expiry` | `srv.tls.expiry` → `expired` (▼ on `ok`) |
 | `logging_changed` | info/warn | | `log.syslog`, `log.auditd` or `log.forwarder` changed; warn if it becomes `none`/`stopped` |
@@ -1462,7 +1462,7 @@ writing anything vendor-specific. None of these products is required.
 - **Volatile keys** (`log.canary.nonce`, `sync.*.last_attempt`,
   `sync.*.last_success`) keep only their latest value.
 - **Lists** are stored once per hash, with per-reporter acknowledgements
-  tracked in `(reporter, sha256)` (§6.3). To prevent disk exhaustion under
+  tracked in `(reporter, sha384)` (§6.3). To prevent disk exhaustion under
   400-day state retention, the server retains full list bodies only for
   each subject's current state plus a bounded ring of recent historical
   lists (default: last 10 unique lists or 32 MiB per subject); older list
@@ -1510,7 +1510,7 @@ Pagination uses opaque cursors with bounded page sizes (default 100, max
 - **SBOM export:** `GET /v2/assets/{id}/sbom?format=cyclonedx|spdx`
   exports the subject's current `pkg.inventory` and `app.deps` as CycloneDX
   (JSON) or SPDX (JSON).
-- **List retrieval:** `GET /v2/lists/{sha256}` returns a stored list body
+- **List retrieval:** `GET /v2/lists/{sha384}` returns a stored list body
   only if referenced by at least one subject within the caller's token
   scope.
 - **Tabular exports:** fleet views (assets with OS EOL dates, active CVEs,
@@ -1706,6 +1706,7 @@ signals, or degrade availability or alerting for the rest of the fleet.
 | D33 | 2026-12-28 | Initial fleet & vulnerability matching priority: Debian (`dpkg`/OSV), Node (`npm`/OSV), Go (`golang`/OSV), FreeBSD (`pkg`/VuXML), and SmartOS (`pkgsrc`/`pkg-vulnerabilities`) (§1.2, §11). |
 | D34 | 2026-12-28 | Canary return path confirmed: query-out (Axiom adapter first) as primary, syslog-in (ring-buffered) as default without a queryable store, and local check as diagnostic (§10). |
 | D35 | 2026-12-31 | Post-quantum transport & key transition (per Dec 30, 2026 USG/NSA/CISA/NIST joint statement): reporter mTLS ingress & agent require TLS 1.3 with hybrid ML-KEM key exchange (`SecP384r1MLKEM1024`, no classical-only or 128-bit curve downgrade) and generate ECDSA P-384 client keys (2-year lifetime, `secmon-agent rotate` + `rotate_every` auto-rotation); server `-reject-weak-keys` (default `true`) rejects Ed25519/P-256/RSA<3072 on new enrolments, Mode 2, and rotation promotion while allowing already-pinned legacy keys to rotate upward via `POST /v2/rotate` (§7.1, §7.4). |
+| D36 | 2027-01-02 | Full CNSA 2.0 hash alignment: migrated SPKI pins, enrolment/read token hashes, JCS list digests (`*.sha384`), `tls.cert.sha384`, `GET /v2/lists/{sha384}`, derived `boot.id` hashes, and release `SHA384SUMS` to SHA-384 (96 lowercase hex). External Standard Webhooks push signing remains HMAC-SHA256 per the Standard Webhooks specification (§6.3, §7.1, §12.4, §14.2). |
 
 ## 18. Implementation status
 
@@ -1743,14 +1744,11 @@ use ECDSA P-384. Planned follow-up items once upstream stdlib/ecosystem support 
    library. Once Go's `crypto/x509` and `crypto/tls` add native ML-DSA-87 / ML-DSA-65
    support, switch `cmd/secmon-agent/identity.go` to generate ML-DSA keys and
    roll existing fleets zero-downtime via `POST /v2/rotate` (no wire-protocol
-   change required because pins are `SHA-256(SPKI)`).
+   change required because pins are `SHA-384(SPKI)`).
 2. **Fleet cryptographic posture auditing:** extend service/TLS collectors (§8.3)
    to emit `tls.cert.key_type`, `tls.cert.sig_alg`, and negotiated `tls.kex` so
    `secmon` can inventory and alert on deprecated classical algorithms (DSA,
    P-256, Ed25519, RSA-2048, non-PQC key exchange) across monitored services.
-3. **Optional SHA-384 pin/hash mode (CNSA 2.0 NSS):** SHA-256 remains quantum-safe
-   for non-NSS deployments (128-bit preimage resistance under Grover's algorithm),
-   but strict CNSA 2.0 NSS profiles specify SHA-384 for hashes and signatures.
-4. **Hardened TLS 1.3-only syslog option:** add a `-syslog-tls-min13` flag once
+3. **Hardened TLS 1.3-only syslog option:** add a `-syslog-tls-min13` flag once
    deployed syslog forwarders (`rsyslog`, `syslog-ng`, `vector`) uniformly
    support TLS 1.3 + ML-KEM.

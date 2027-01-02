@@ -32,8 +32,8 @@ func TestValidateValue_Types(t *testing.T) {
 		{"sync.nvd.last_success", "1798459499"}, // now + 4m59s
 		{"boot.time", "1798459200"},             // exact now
 		{"tls.cert.not_after", "1900000000"},    // future allowed for cert expiry
-		{"tls.cert.sha256", strings.Repeat("a", 64)},
-		{"pkg.inventory.sha256", strings.Repeat("0", 64)},
+		{"tls.cert.sha384", strings.Repeat("a", 96)},
+		{"pkg.inventory.sha384", strings.Repeat("0", 96)},
 		{"pkg.inventory.count", "412"},
 		{"ext.probe-eu1.tls.cert.not_after", "1900000000"},
 		{"http.status", "200"},
@@ -61,10 +61,11 @@ func TestValidateValue_Types(t *testing.T) {
 		{"agent.collector.00-identity", "unknown"},
 		{"boot.time", "1798459501"}, // now + 5m01s
 		{"sync.nvd.last_attempt", "1798459501"},
-		{"tls.cert.sha256", strings.Repeat("A", 64)}, // uppercase
-		{"tls.cert.sha256", "short"},
+		{"tls.cert.sha384", strings.Repeat("A", 96)}, // uppercase
+		{"tls.cert.sha384", strings.Repeat("a", 64)}, // too short (SHA-256)
+		{"tls.cert.sha384", "short"},
 		{"pkg.inventory", "not-a-scalar"},
-		{"pkg.inventory.sha256", "badhash"},
+		{"pkg.inventory.sha384", "badhash"},
 		{"pkg.inventory.count", "two"},
 		{"sync.bad.name.status", "ok"}, // Wait: unregistered key passes; test valid sync source bad enum:
 		{"sync.nvd.status", "failing"},
@@ -164,17 +165,17 @@ func TestHelpersAndRequiredKeys(t *testing.T) {
 		t.Fatalf("StripObserverPrefix = (%q, %q, %v)", alias, bare, ok)
 	}
 
-	// Required keys: system with pkg.manager=dpkg requires pkg.inventory.{sha256,count};
+	// Required keys: system with pkg.manager=dpkg requires pkg.inventory.{sha384,count};
 	// pkg.manager=none exempts them.
 	sysMissing := MissingRequiredKeys(ProfileSystem, map[string]string{"pkg.manager": "dpkg"})
 	hasInv := false
 	for _, k := range sysMissing {
-		if k == "pkg.inventory.sha256" {
+		if k == "pkg.inventory.sha384" {
 			hasInv = true
 		}
 	}
 	if !hasInv {
-		t.Fatalf("expected pkg.inventory.sha256 in missing keys: %v", sysMissing)
+		t.Fatalf("expected pkg.inventory.sha384 in missing keys: %v", sysMissing)
 	}
 	noneMissing := MissingRequiredKeys(ProfileSystem, map[string]string{"pkg.manager": "none"})
 	for _, k := range noneMissing {

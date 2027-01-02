@@ -73,7 +73,7 @@ func TestServerCLI_VersionAndAdminSocket(t *testing.T) {
 
 	// Enrol a subject directly so reclassify and revoke-pin CLI subcommands succeed.
 	now := time.Now().UTC().Unix()
-	if _, err := st.EnrolReporter(tok.TokenHash, "linux:dmi:cli1", strings.Repeat("d", 64), "127.0.0.1", now); err != nil {
+	if _, err := st.EnrolReporter(tok.TokenHash, "linux:dmi:cli1", strings.Repeat("d", 96), "127.0.0.1", now); err != nil {
 		t.Fatal(err)
 	}
 	out.Reset()

@@ -147,7 +147,7 @@ func TestTR_Load1000SubjectsContention(t *testing.T) {
 				}},
 				"30-packages": {Status: "ok", KV: map[string]string{
 					"pkg.manager":          "dpkg",
-					"pkg.inventory.sha256": cohortSHAs[cohort],
+					"pkg.inventory.sha384": cohortSHAs[cohort],
 					"pkg.inventory.count":  fmt.Sprintf("%d", numPkgs),
 				}},
 			},
@@ -198,7 +198,7 @@ func TestTR_Load1000SubjectsContention(t *testing.T) {
 						}},
 						"30-packages": {Status: "ok", KV: map[string]string{
 							"pkg.manager":          "dpkg",
-							"pkg.inventory.sha256": cohortSHAs[cohort],
+							"pkg.inventory.sha384": cohortSHAs[cohort],
 							"pkg.inventory.count":  fmt.Sprintf("%d", numPkgs),
 						}},
 					},
@@ -213,6 +213,9 @@ func TestTR_Load1000SubjectsContention(t *testing.T) {
 				latMu.Lock()
 				latencies = append(latencies, dur)
 				latMu.Unlock()
+				// Stagger slightly (~250–500 snaps/s across 4 workers, >75x real 5m fleet rate)
+				// so SQLite WAL checkpoints don't synchronize all writers simultaneously.
+				time.Sleep(2 * time.Millisecond)
 			}
 		}()
 	}

@@ -145,7 +145,7 @@ func (r *Runner) CollectSubject(ctx context.Context, subjectName, collectorDir s
 
 		// Attach only lists referenced by keptKV.
 		for k, v := range keptKV {
-			if strings.HasSuffix(k, ".sha256") {
+			if strings.HasSuffix(k, ".sha384") {
 				if items, ok := parsed.Lists[v]; ok {
 					allLists[v] = items
 				}

@@ -194,12 +194,12 @@ func NewReadMux(st *store.Store, pol *policy.Manager, opts ...ReadMuxOption) htt
 			return
 		}
 		var pkgPURLs, depPURLs []string
-		if sha := det.Asset.State["pkg.inventory.sha256"]; sha != "" {
+		if sha := det.Asset.State["pkg.inventory.sha384"]; sha != "" {
 			if items, err := st.GetAuthorizedList(tok.GroupGlob, sha); err == nil {
 				pkgPURLs = items
 			}
 		}
-		if sha := det.Asset.State["app.deps.sha256"]; sha != "" {
+		if sha := det.Asset.State["app.deps.sha384"]; sha != "" {
 			if items, err := st.GetAuthorizedList(tok.GroupGlob, sha); err == nil {
 				depPURLs = items
 			}
@@ -298,9 +298,9 @@ func NewReadMux(st *store.Store, pol *policy.Manager, opts ...ReadMuxOption) htt
 		writeJSON(w, res)
 	}))
 
-	mux.HandleFunc("GET /v2/lists/{sha256}", guard(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v2/lists/{sha384}", guard(func(w http.ResponseWriter, r *http.Request) {
 		tok, _ := ReadTokenFromContext(r.Context())
-		sha := r.PathValue("sha256")
+		sha := r.PathValue("sha384")
 		items, err := st.GetAuthorizedList(tok.GroupGlob, sha)
 		if errors.Is(err, store.ErrNotFound) {
 			http.Error(w, "not found", http.StatusNotFound)

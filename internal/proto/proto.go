@@ -57,7 +57,7 @@ type CollectorResult struct {
 // CollectorOutput is the parsed output of a single collector run.
 type CollectorOutput struct {
 	KV    map[string]string
-	Lists map[string][]string // jcs sha256 -> elements
+	Lists map[string][]string // jcs sha384 -> elements
 }
 
 // ValidKey reports whether k matches ^[a-z0-9][a-z0-9_.-]*$ and is at most
@@ -111,12 +111,12 @@ func ValidAssetID(id string) bool {
 	return true
 }
 
-// ValidHash reports whether s is 64 lowercase hexadecimal characters.
+// ValidHash reports whether s is 96 lowercase hexadecimal characters (SHA-384).
 func ValidHash(s string) bool {
-	if len(s) != 64 {
+	if len(s) != 96 {
 		return false
 	}
-	for i := 0; i < 64; i++ {
+	for i := 0; i < 96; i++ {
 		c := s[i]
 		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
 			return false
@@ -191,10 +191,10 @@ func ParseCollectorOutput(r io.Reader) (*CollectorOutput, error) {
 			continue
 		}
 
-		shaKey := k + ".sha256"
+		shaKey := k + ".sha384"
 		cntKey := k + ".count"
 		if !ValidKey(shaKey) || !ValidKey(cntKey) {
-			return nil, fmt.Errorf("line %d: list key %q too long for .sha256/.count suffix", lineNum, k)
+			return nil, fmt.Errorf("line %d: list key %q too long for .sha384/.count suffix", lineNum, k)
 		}
 		if _, exists := out.KV[shaKey]; exists {
 			return nil, fmt.Errorf("line %d: key %q collides with %q", lineNum, k, shaKey)
@@ -721,7 +721,7 @@ func ValidateSnapshot(s *Snapshot) error {
 					}
 					foundSelfID = true
 				}
-				if strings.HasSuffix(k, ".sha256") {
+				if strings.HasSuffix(k, ".sha384") {
 					referencedLists[v] = struct{}{}
 				}
 			}

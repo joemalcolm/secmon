@@ -143,16 +143,16 @@ func (s *Store) GC(cfg GCConfig, now time.Time) (GCStats, error) {
 	// 3. Delete list bodies not referenced by any active subject's current state OR retained ring.
 	delLists, err := tx.Exec(`
 		DELETE FROM lists
-		WHERE sha256 NOT IN (
+		WHERE sha384 NOT IN (
 			SELECT DISTINCT st.value
 			FROM state st
 			JOIN subjects s ON s.id = st.subject
 			WHERE st.valid_to IS NULL
-			  AND st.key LIKE '%.sha256'
+			  AND st.key LIKE '%.sha384'
 			  AND s.archived_at IS NULL
 		)
-		AND sha256 NOT IN (
-			SELECT DISTINCT r.sha256
+		AND sha384 NOT IN (
+			SELECT DISTINCT r.sha384
 			FROM subject_list_ring r
 			JOIN subjects s ON s.id = r.subject
 			WHERE s.archived_at IS NULL
@@ -163,7 +163,7 @@ func (s *Store) GC(cfg GCConfig, now time.Time) (GCStats, error) {
 	if n, _ := delLists.RowsAffected(); n > 0 {
 		stats.ListsDeleted = int(n)
 	}
-	if _, err := tx.Exec(`DELETE FROM reporter_lists WHERE sha256 NOT IN (SELECT sha256 FROM lists)`); err != nil {
+	if _, err := tx.Exec(`DELETE FROM reporter_lists WHERE sha384 NOT IN (SELECT sha384 FROM lists)`); err != nil {
 		return stats, err
 	}
 
@@ -205,7 +205,7 @@ func trimListRingsTx(tx *sql.Tx, maxHistLists int, maxBytes int64) (int, error) 
 		SELECT st.subject, st.value
 		FROM state st
 		JOIN subjects s ON s.id = st.subject
-		WHERE st.valid_to IS NULL AND st.key LIKE '%.sha256' AND s.archived_at IS NULL`)
+		WHERE st.valid_to IS NULL AND st.key LIKE '%.sha384' AND s.archived_at IS NULL`)
 	if err != nil {
 		return 0, err
 	}
@@ -230,22 +230,22 @@ func trimListRingsTx(tx *sql.Tx, maxHistLists int, maxBytes int64) (int, error) 
 	type ringRow struct {
 		subject  string
 		key      string
-		sha256   string
+		sha384   string
 		byteSize int64
 	}
 	rrows, err := tx.Query(`
-		SELECT r.subject, r.key, r.sha256, r.byte_size
+		SELECT r.subject, r.key, r.sha384, r.byte_size
 		FROM subject_list_ring r
 		JOIN subjects s ON s.id = r.subject
 		WHERE s.archived_at IS NULL
-		ORDER BY r.subject ASC, r.seq_order DESC, r.sha256 ASC`)
+		ORDER BY r.subject ASC, r.seq_order DESC, r.sha384 ASC`)
 	if err != nil {
 		return 0, err
 	}
 	bySub := make(map[string][]ringRow)
 	for rrows.Next() {
 		var rr ringRow
-		if err := rrows.Scan(&rr.subject, &rr.key, &rr.sha256, &rr.byteSize); err != nil {
+		if err := rrows.Scan(&rr.subject, &rr.key, &rr.sha384, &rr.byteSize); err != nil {
 			rrows.Close()
 			return 0, err
 		}
@@ -263,29 +263,29 @@ func trimListRingsTx(tx *sql.Tx, maxHistLists int, maxBytes int64) (int, error) 
 		var usedBytes int64
 		seenCur := make(map[string]bool)
 		for _, e := range entries {
-			if curSet[e.sha256] && !seenCur[e.sha256] {
+			if curSet[e.sha384] && !seenCur[e.sha384] {
 				usedBytes += e.byteSize
-				seenCur[e.sha256] = true
+				seenCur[e.sha384] = true
 			}
 		}
 
 		// Retain up to maxHistLists unique historical lists newest-first while within maxBytes.
 		keptHist := make(map[string]bool)
 		for _, e := range entries {
-			if curSet[e.sha256] {
+			if curSet[e.sha384] {
 				continue
 			}
-			if keptHist[e.sha256] {
+			if keptHist[e.sha384] {
 				continue
 			}
 			if len(keptHist) < maxHistLists && usedBytes+e.byteSize <= maxBytes {
-				keptHist[e.sha256] = true
+				keptHist[e.sha384] = true
 				usedBytes += e.byteSize
 				continue
 			}
 			// Evict from subject's ring.
-			if _, err := tx.Exec(`DELETE FROM subject_list_ring WHERE subject = ? AND key = ? AND sha256 = ?`,
-				e.subject, e.key, e.sha256); err != nil {
+			if _, err := tx.Exec(`DELETE FROM subject_list_ring WHERE subject = ? AND key = ? AND sha384 = ?`,
+				e.subject, e.key, e.sha384); err != nil {
 				return evicted, err
 			}
 			evicted++

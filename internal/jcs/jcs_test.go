@@ -2,7 +2,7 @@ package jcs
 
 import (
 	"bytes"
-	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"math"
@@ -30,14 +30,14 @@ func TestMarshalStringSlice_NoHTMLEscaping(t *testing.T) {
 	if err != nil {
 		t.Fatalf("HashStringSlice: %v", err)
 	}
-	sum := sha256.Sum256([]byte(want))
+	sum := sha512.Sum384([]byte(want))
 	if wantH := hex.EncodeToString(sum[:]); h != wantH {
 		t.Fatalf("hash = %s, want %s", h, wantH)
 	}
 	// Cross-checked independently against Python json.dumps(..., ensure_ascii=False, separators=(",", ":")).
-	const pythonRefSHA256 = "231375a5119f12368e8be704c6572d8d0b53ac7403a1e2c8025f2f47e09cc498"
-	if h != pythonRefSHA256 {
-		t.Fatalf("hash = %s, want Python reference %s", h, pythonRefSHA256)
+	const pythonRefSHA384 = "54447ff3bc6002dcb3060007a972aa2fb25d77905b440e5d76f89d839007e6000b3d4cb3d6519e5583b024c7ae4cea3a"
+	if h != pythonRefSHA384 {
+		t.Fatalf("hash = %s, want Python reference %s", h, pythonRefSHA384)
 	}
 }
 
